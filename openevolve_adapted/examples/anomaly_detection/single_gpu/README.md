@@ -6,15 +6,17 @@ The starter model is `Qwen/Qwen2.5-Coder-1.5B-Instruct`. It is a small coding mo
 
 ## Tests locally
 
-These checks are quick, need no dataset or GPU, and do not contact an LLM:
+From the repository root, install the Python dependencies in a CPU environment and run the anomaly-detection tests:
 
 ```bash
-python -m unittest discover -s openevolve_adapted/examples/anomaly_detection/tests -p test_profiling.py -v
-python openevolve_adapted/examples/anomaly_detection/single_gpu/serve.py --print-command
-python openevolve_adapted/examples/anomaly_detection/single_gpu/run.py --mode profile --print-command
+python3 -m venv .venv-hpml-cpu
+source .venv-hpml-cpu/bin/activate
+python -m pip install -e ./openevolve_adapted "openai==2.6.1" "wandb==0.31.3" "wandb-workspaces==0.4.14"
+cd openevolve_adapted
+python -m unittest discover -s examples/anomaly_detection/tests -v
 ```
 
-The tests use a local mock HTTP server. Passing them verifies trace files and profiler start/stop behavior; it does not verify CUDA inference.
+The tests use temporary KPI fixtures, saved-format trace fixtures and a local mock HTTP server. They cover evaluator staging, deadlines, concurrent trace spans, the W&B report layout, and matching client and server batching settings. They require no CUDA, KPI downloads, W&B account or LLM API access.
 
 ## GPU VM and environment
 
@@ -133,31 +135,57 @@ The 8192-token context includes prompt **and** output. Leave room for the 4096 o
 
 Other possible experiments after identifying the bottleneck are CPU verifier data reuse, reducing repeated database snapshots, and avoiding excessive checkpoint/plotting work. Measure these first. Changing the model, token cap, population, prompts or acceptance logic also changes the search problem and should not be presented as a pure runtime optimization.
 
-## Dashboard (Weights & Biases)
+## Request batching experiment
 
-`upload_wandb.py` sends a finished suite to W&B, one W&B run per seed, grouped by configuration. It reads only files the run already wrote and runs after the run has ended, so it cannot affect timing.
+`HPML_CONCURRENCY` sets both vLLM's `--max-num-seqs` and OpenEvolve's worker count. Its default of one reproduces the baseline setting. The suite defaults to the same seeds, 900 seconds per seed and a reporting target of search F1 0.50. Early stopping still requires F1 1.0.
 
 ```bash
-# See exactly what would be sent; W&B is not contacted.
-python examples/anomaly_detection/single_gpu/upload_wandb.py outputs/<suite> --configuration baseline --dry-run
-# Upload (after `wandb login`).
-python examples/anomaly_detection/single_gpu/upload_wandb.py outputs/<suite> --configuration baseline --project <project> --entity <team>
+# From the repository root, in the CPU environment above, print the actual server and client configuration.
+HPML_CONCURRENCY=4 bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh --print-plan
+
+# On the GPU VM, finish one configuration at a time on the same L4.
+for concurrency in 1 2 4; do
+  HPML_CONCURRENCY="$concurrency" bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh \
+    "$PWD/openevolve_adapted/outputs/batching_${concurrency}"
+done
 ```
 
-Metric names say what each number is for: `summary/...` compares configurations (speed and quality), `diagnostic/...` shows where the time went inside a run, and `progress/`, `requests/`, `gpu/`, `server/`, `timeline/` are series over elapsed seconds. The kernel-profile run is uploaded as its own run with job type `kernel_profile`.
+Check sampled running requests to see whether the client actually fills the batch. Compare the same seed across settings using output tokens/s of loop wall time, valid candidates/hour, time to target and held-out F1. Report target hits out of three alongside the suite's median time to target with misses counted at the budget. Report the mean and sample standard deviation over seeds for throughput and both F1 scores when available. Use the same held-out archive for all settings. The next ablation is a separate FP8 weight run at concurrency one, followed by FP8 at the best BF16 concurrency, after a compatibility smoke test on the pinned vLLM version.
 
-File paths, launch command lines, host and user names, the git remote and source code are not sent. The evolved detector is sent only with `--include-best-program`. Run ids are fixed per suite and seed, so delete a run in W&B before uploading it again.
+## Dashboard (Weights & Biases)
 
-**Status on 2026-12-07: not finished.** The script has been run only with `--dry-run` and `--offline`. Nothing has been uploaded, and no W&B team or project exists yet. Left to do:
+`upload_wandb.py` reads a finished suite and writes one W&B run per seed. Use a configuration label such as `baseline` or `bf16-batch-4`. An accompanying kernel profile becomes a separate W&B run. The uploader also works on an extracted archived suite. All processing takes place after the timed runs.
 
-1. Create the W&B team and project and run `wandb login`.
-2. Upload the current baseline (`outputs/baseline_suite_20261122_v2`, which is on the VM and in its zip, not in git).
-3. Build the panels. The agreed layout is 14 panels in four sections, with tokens/s, valid programs per hour and time to target together as the headline:
-   - Results: tokens/s; valid programs per hour; time to F1 0.50 (one dot per seed); search F1 and held-out F1 side by side; results table.
-   - How runs unfolded: best F1 over time; cumulative valid programs.
-   - Bottleneck: stage shares; queue / prefill / decode; tokens per decode step; share of the memory-bandwidth limit; GPU kernel types.
-   - Detail: time to first token and inter-token latency; GPU memory and power.
-4. Check whether W&B can draw stacked bars for the stage-share and queue / prefill / decode panels; this has not been tried.
+```bash
+# From openevolve_adapted/, in the CPU environment above.
+scripts=examples/anomaly_detection/single_gpu
+suite="$PWD/outputs/baseline_suite_20261122_v2"  # or use the absolute path to the extracted suite
+python "$scripts/upload_wandb.py" "$suite" --configuration baseline --dry-run
+python "$scripts/upload_wandb.py" "$suite" --configuration baseline --offline --dir "$PWD/outputs/wandb-baseline"
+python "$scripts/wandb_report.py" --entity local-preview --spec "$PWD/outputs/wandb-baseline/report.json"
+```
+
+The uploader recomputes metrics from archived traces where the run clock can be recovered. The headline output tokens/s divides completed tokens by traced loop wall time through the deadline. The per-request rate uses the sum of completed request seconds. The wall shares partition that window into LLM only, evaluation only, overlap and other time. Queue, prefill and decode come from vLLM's per-request histograms. The report presents both sets as grouped bars.
+
+The report includes the target status for each seed. Crossing time appears only when observed. Held-out F1 appears only when the suite contains a score for its selected detector. The November 22 archive predates held-out scoring. You can use the CPU scoring command above to backfill it when the team's held-out archive is available, then export the runs.
+
+To publish, use the W&B team and project selected by the group. Sync the offline runs or upload the original suite directly. Run the report command after the runs appear in the project.
+
+```bash
+entity=YOUR_WANDB_TEAM
+project=thetaevolve-single-gpu
+wandb login
+
+wandb sync --entity "$entity" --project "$project" "$PWD"/outputs/wandb-baseline/wandb/offline-run-*
+# Direct upload from the original suite is also supported.
+# python "$scripts/upload_wandb.py" "$suite" --configuration baseline --entity "$entity" --project "$project"
+
+python "$scripts/wandb_report.py" --entity "$entity" --project "$project" --publish
+```
+
+Open the printed report URL and use the report's Share menu. For a private project, grant the course staff the visibility required to read the underlying runs and verify access from a viewer account. Publishing the report creates a report in the named project and leaves project permissions unchanged.
+
+W&B collects selected settings, metrics and per-run history. The uploader skips raw logs, launch commands, prompts and datasets. Upload the detector itself only when the group requests it, using `--include-best-program`. Direct uploads reject an existing run ID to protect its history. For a partially completed upload, use `--dry-run` to list IDs and repeat `--run-id` for the missing runs.
 
 ## References
 

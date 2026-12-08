@@ -3,10 +3,14 @@ import os
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
+
+from examples.anomaly_detection.evaluators.verify import load_reference_data
 from openevolve.config import load_config
 from openevolve.evaluator import Evaluator
 from examples.anomaly_detection.initial_programs.initial_program import resolve_search_path
@@ -91,11 +95,14 @@ class CandidateDataResolutionTests(unittest.TestCase):
 
             self.assertEqual(resolve_search_path(program_file), archive.resolve())
 
-    def test_falls_back_to_checked_in_example_data(self):
-        archive = resolve_search_path()
-
-        self.assertTrue(archive.is_file())
-        self.assertEqual(archive.name, "kpi_search.npz")
+    def test_falls_back_to_example_data(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            example = Path(temp_dir)
+            archive = example / "data/kpi_search.npz"
+            archive.parent.mkdir()
+            archive.touch()
+            self.assertEqual(resolve_search_path(example / "initial_programs/initial_program.py"),
+                             archive.resolve())
 
     def test_initial_program_scores_through_temporary_evaluation_workspace(self):
         openevolve_root = Path(__file__).resolve().parents[3]
@@ -111,18 +118,27 @@ class CandidateDataResolutionTests(unittest.TestCase):
             + os.environ.get("PATH", ""),
         }
 
-        with patch.dict(os.environ, env):
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ, env):
+            data_dir = Path(temp_dir)
+            search = data_dir / "kpi_search.npz"
+            errors = np.array([0.0, 4.0, 4.0, 9.0])
+            np.savez(search, kpi_value=errors, kpi_error=errors,
+                     kpi_missing=np.array([False, False, False, True]))
+            np.savez(data_dir / "kpi_search_labels.npz", kpi_label=np.array([0, 1, 0, 1]))
             config = load_config(config_path)
             config.evaluator.collect_runtime_environments = False
+            config.evaluator.copy_files = [{str(search): "data/kpi_search.npz"}]
             evaluator = Evaluator(config.evaluator, str(evaluator_path))
-            metrics = asyncio.run(
-                evaluator.evaluate_program(
-                    program_path.read_text(), program_id="anomaly-data-staging-test"
+            with patch.dict(evaluator.evaluate_function.__globals__,
+                            load_reference_data=partial(load_reference_data, data_dir)):
+                metrics = asyncio.run(
+                    evaluator.evaluate_program(
+                        program_path.read_text(), program_id="anomaly-data-staging-test"
+                    )
                 )
-            )
 
         self.assertEqual(metrics.get("validity"), 1.0)
-        self.assertAlmostEqual(metrics["combined_score"], 0.10084062097484915)
+        self.assertAlmostEqual(metrics["combined_score"], 2 / 3)
 
 
 if __name__ == "__main__":

@@ -164,6 +164,28 @@ class ProfilingTests(unittest.TestCase):
         # A run that ends before its budget is summarized whole.
         self.assertEqual(summarize(events, budget_seconds=60), whole)
 
+    def test_serving_latency_uses_the_deadline_sample_and_skips_missing_phases(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "single_gpu"))
+        from trace_summary import serving_latency
+
+        start = ("vllm:e2e_request_latency_seconds_count 10\n"
+                 "vllm:request_prefill_time_seconds_count 10\n"
+                 "vllm:request_prefill_time_seconds_sum 5\n")
+        end = ("vllm:e2e_request_latency_seconds_count 13\n"
+               "vllm:request_prefill_time_seconds_count 13\n"
+               "vllm:request_prefill_time_seconds_sum 9\n"
+               "vllm:request_decode_time_seconds_count 13\n"
+               "vllm:request_decode_time_seconds_sum 100\n")
+        samples = [
+            {"epoch_seconds": "109.8", "e2e_count": "11", "prefill_count": "11", "prefill_seconds_sum": "5.5"},
+            {"epoch_seconds": "110.4", "e2e_count": "12", "prefill_count": "12", "prefill_seconds_sum": "6.2"},
+            {"epoch_seconds": "111.2", "e2e_count": "13", "prefill_count": "13", "prefill_seconds_sum": "9"},
+        ]
+        clipped = serving_latency(start, end, samples, cutoff_epoch=110, finished_requests=2)
+        self.assertAlmostEqual(clipped["prefill_time"]["mean_seconds"], 0.6)
+        self.assertNotIn("decode_time", clipped)
+        self.assertEqual(serving_latency(start, end, cutoff_epoch=110, finished_requests=2), {})
+
     def test_tokens_per_decode_step_counts_shared_decode_time_once(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "single_gpu"))
         from trace_summary import summarize

@@ -92,9 +92,11 @@ def serving_latency(start_text, end_text, rows=None, cutoff_epoch=None, finished
     """
     start, end, result = _histograms(start_text), _histograms(end_text), {}
     cutoff_row = None
-    if cutoff_epoch is not None and rows:
+    if cutoff_epoch is not None:
         counted = start.get(HISTOGRAMS["end_to_end_latency"], {}).get("count", 0.0)
-        cutoff_row = _deadline_row(rows, cutoff_epoch, finished_requests, counted)
+        cutoff_row = _deadline_row(rows or [], cutoff_epoch, finished_requests, counted)
+        if cutoff_row is None:
+            return result
     for label, metric in HISTOGRAMS.items():
         if metric not in end:
             continue
@@ -107,7 +109,9 @@ def serving_latency(start_text, end_text, rows=None, cutoff_epoch=None, finished
         total = end[metric]["sum"] - first["sum"]
         p50, p90 = _quantile(buckets, count, 0.50), _quantile(buckets, count, 0.90)
         column = CSV_COLUMNS[label]
-        if cutoff_row is not None and cutoff_row.get(column + "_count") not in (None, ""):
+        if cutoff_row is not None:
+            if cutoff_row.get(column + "_count") in (None, "") or cutoff_row.get(column + "_seconds_sum") in (None, ""):
+                continue
             count = float(cutoff_row[column + "_count"]) - first["count"]
             total = float(cutoff_row[column + "_seconds_sum"]) - first["sum"]
             if count <= 0:
@@ -145,13 +149,41 @@ def _clock_seconds(spans):
     return total / 1e6
 
 
-def _deadline(spans, budget_seconds):
-    """Epoch microseconds at which the budget ran out, on the clock behind elapsed_seconds."""
-    for event in spans:
-        elapsed = event["args"].get("elapsed_seconds") if event["name"] == "iteration_result" else None
+def run_start_us(events):
+    """Recover the run clock's origin on the trace's epoch clock."""
+    for event in events:
+        if event.get("name") != "iteration_result":
+            continue
+        elapsed = (event.get("args") or {}).get("elapsed_seconds")
         if elapsed is not None:
-            return event["ts"] + (budget_seconds - elapsed) * 1e6
+            return event["ts"] - elapsed * 1e6
     return None
+
+
+def wall_breakdown(spans, start, end):
+    """Partition a trace window into generation, evaluation, overlap and other."""
+    stages = {"llm_generate": 0, "initial_evaluation": 1, "candidate_evaluation": 1}
+    if not any(span["name"] == "llm_generate" for span in spans):
+        stages["llm_request"] = 0
+    boundaries = []
+    for span in spans:
+        stage = stages.get(span["name"])
+        if stage is None:
+            continue
+        low = max(start, span["ts"])
+        high = min(end, span["ts"] + span["dur"])
+        if low < high:
+            boundaries.extend(((low, stage, 1), (high, stage, -1)))
+    active = [0, 0]
+    durations = [0.0] * 4
+    previous = start
+    for timestamp, stage, change in sorted(boundaries):
+        state = int(active[0] > 0) + 2 * int(active[1] > 0)
+        durations[state] += (timestamp - previous) / 1e6
+        active[stage] += change
+        previous = timestamp
+    durations[0] += (end - previous) / 1e6
+    return dict(zip(("other", "llm_only", "evaluation_only", "overlap"), durations))
 
 
 def summarize(events, trace_dir=None, weights_gib=None, bandwidth_gb_per_s=300.0, bin_seconds=60,
@@ -165,15 +197,18 @@ def summarize(events, trace_dir=None, weights_gib=None, bandwidth_gb_per_s=300.0
         return {"span_count": 0, "gpu_sample_count": len(gpu)}
     start = min(event["ts"] for event in spans)
     end = max(event["ts"] + event["dur"] for event in spans)
-    cutoff = _deadline(spans, budget_seconds) if budget_seconds is not None else None
+    origin = run_start_us(spans)
+    cutoff = origin + budget_seconds * 1e6 if origin is not None and budget_seconds is not None else None
     window = None
+    if cutoff is not None and cutoff < start:
+        return {"span_count": 0, "gpu_sample_count": 0, "window": {"budget_seconds": budget_seconds}}
     if cutoff is not None and cutoff < end:
         # Spans still running at the deadline keep only the time before it and are
         # marked unfinished; spans that started after it are dropped.
         traced_until = (end - start) / 1e6
         spans = [event if event["ts"] + event["dur"] <= cutoff
                  else dict(event, dur=cutoff - event["ts"], unfinished=True)
-                 for event in spans if event["ts"] < cutoff]
+                 for event in spans if event["ts"] < cutoff or (event["ts"] == cutoff and not event["dur"])]
         gpu = [(ts, util) for ts, util in gpu if ts <= cutoff]
         memory = [(ts, used) for ts, used in memory if ts <= cutoff]
         end = cutoff
@@ -190,6 +225,7 @@ def summarize(events, trace_dir=None, weights_gib=None, bandwidth_gb_per_s=300.0
         summary["window"] = window
     wall = (end - start) / 1e6
     summary["traced_wall_seconds"] = wall
+    summary["wall_breakdown_seconds"] = wall_breakdown(spans, start, end)
     finished = [event for event in spans if not event.get("unfinished")]
 
     stages = {}
@@ -283,13 +319,15 @@ def summarize(events, trace_dir=None, weights_gib=None, bandwidth_gb_per_s=300.0
         row = bins[index]
         entry = {
             "from_second": index * bin_seconds, "requests_finished": row["requests"],
+            "through_second": min((index + 1) * bin_seconds, wall),
             "completion_tokens": row["completion_tokens"],
             "output_tokens_per_second_while_generating": (
                 row["completion_tokens"] / row["request_seconds"] if row["request_seconds"] else None),
             "mean_gpu_utilization_percent": statistics.fmean(row["gpu_utils"]) if row.get("gpu_utils") else None,
         }
         inside = [m for m in metric_rows
-                  if index * bin_seconds <= float(m["epoch_seconds"]) - start / 1e6 < (index + 1) * bin_seconds]
+                  if index * bin_seconds <= float(m["epoch_seconds"]) - start / 1e6
+                  <= entry["through_second"]]
         if len(inside) >= 2:
             for short, label in (("ttft", "mean_time_to_first_token_seconds"), ("inter_token", "mean_inter_token_latency_seconds")):
                 count = number(inside[-1], short + "_count") - number(inside[0], short + "_count")
@@ -344,8 +382,8 @@ def summarize(events, trace_dir=None, weights_gib=None, bandwidth_gb_per_s=300.0
             "fraction_of_samples_idle_below_5_percent": (
                 sum(util < 5 for util in all_utils) / len(all_utils) if all_utils else None),
             "fraction_of_wall_inside_llm_requests": (
-                sum(event["dur"] for event in open_requests) / 1e6 / wall if wall else None),
-            "peak_memory_used_mib": max(used for _, used in memory) if memory else None,
+                _clock_seconds(open_requests) / wall if wall else None),
+            "peak_memory_used_mib": max((used for ts, used in memory if start <= ts <= end), default=None),
             "note": "nvidia-smi utilization = share of time any kernel was running; not arithmetic intensity.",
         }
     return summary

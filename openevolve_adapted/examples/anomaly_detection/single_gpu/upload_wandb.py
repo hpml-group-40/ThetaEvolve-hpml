@@ -18,12 +18,16 @@ and the source code. The evolved detector is sent only with --include-best-progr
 """
 
 import argparse
+import csv
+import hashlib
 import json
 import re
-import sys
 from pathlib import Path
 
-GENERATION, GRADING = "llm_generate", "candidate_evaluation"
+from trace_summary import run_start_us, summarize, time_to_target
+
+GRADING = "candidate_evaluation"
+WALL_PARTS = ("llm_only", "evaluation_only", "overlap", "other")
 # Series read from the sampled counters in loop_trace.json, averaged per second.
 COUNTERS = {
     "GPU utilization %": "gpu/utilization_percent",
@@ -69,6 +73,7 @@ def server_config(launch):
         "max_num_seqs": int(_flag(command, "--max-num-seqs", 0)) or None,
         "max_model_len": int(_flag(command, "--max-model-len", 0)) or None,
         "prefix_caching": "--enable-prefix-caching" in command,
+        # vLLM V1 may override the launcher's requested value.
         "chunked_prefill": "--enable-chunked-prefill" in command,
         "eager_execution": "--enforce-eager" in command,
         "compilation_config": compilation,
@@ -80,10 +85,9 @@ def server_config(launch):
     }
 
 
-def _series(events, origin, budget):
-    """Rows of {elapsed_seconds, metric: value}, sorted by time and ending at the budget."""
+def _series(events, origin, end):
+    """History on the run clock, with only completed requests and iterations."""
     rows = []
-    limit = budget if budget is not None else float("inf")
 
     def elapsed(ts):
         return (ts - origin) / 1e6
@@ -93,21 +97,26 @@ def _series(events, origin, budget):
     for event in events:
         metric = COUNTERS.get(event.get("name")) if event.get("ph") == "C" else None
         if metric and event.get("args"):
-            second = int(elapsed(event["ts"]))
-            if 0 <= second < limit:
+            sample_time = elapsed(event["ts"])
+            if 0 <= sample_time <= end:
+                second = int(sample_time)
                 buckets.setdefault(second, {}).setdefault(metric, []).append(next(iter(event["args"].values())))
     for second, metrics in buckets.items():
         row = {"elapsed_seconds": float(second)}
         row.update({metric: sum(values) / len(values) for metric, values in metrics.items()})
+        if "gpu/memory_used_mib" in row:
+            row["gpu/memory_used_gib"] = row["gpu/memory_used_mib"] / 1024
         rows.append(row)
 
     spans = sorted((e for e in events if e.get("ph") == "X"), key=lambda e: e["ts"] + e["dur"])
     counts = {"requests": 0, "completion_tokens": 0, "graded": 0, "valid": 0, "discarded": 0}
     for event in spans:
-        finished = elapsed(event["ts"] + event["dur"])
-        if finished > limit:
-            continue
         args = event.get("args") or {}
+        finished = elapsed(event["ts"] + event["dur"])
+        if event["name"] == "iteration_result" and args.get("elapsed_seconds") is not None:
+            finished = args["elapsed_seconds"]
+        if not 0 <= finished <= end:
+            continue
         if event["name"] == "llm_request":
             seconds, tokens = event["dur"] / 1e6, args.get("completion_tokens") or 0
             counts["requests"] += 1
@@ -128,66 +137,144 @@ def _series(events, origin, budget):
                 counts["valid"] += bool(args.get("valid"))
             elif outcome == "discarded":
                 counts["discarded"] += 1
-            point = args.get("elapsed_seconds", finished)
             rows.append({
-                "elapsed_seconds": point, "progress/best_search_f1": args.get("best_score"),
+                "elapsed_seconds": finished,
                 "progress/candidate_f1": args.get("score") if outcome == "graded" and args.get("valid") else None,
                 "progress/programs_graded": counts["graded"], "progress/programs_valid": counts["valid"],
                 "progress/replies_discarded": counts["discarded"],
             })
-    # Carry the last best F1 to the end of the budget so curves from different runs end together.
-    best = [row for row in rows if row.get("progress/best_search_f1") is not None]
-    if best and budget is not None:
-        rows.append({"elapsed_seconds": float(budget), "progress/best_search_f1": best[-1]["progress/best_search_f1"]})
-    for row in rows:
-        for key in [key for key, value in row.items() if value is None]:
-            del row[key]
-    return sorted(rows, key=lambda row: row["elapsed_seconds"])
+    return rows
+
+
+def _curve(evolution, trace):
+    curve = trace.get("best_f1_curve") or []
+    path = evolution / "best_f1_curve.csv"
+    if not curve and path.is_file():
+        with path.open(newline="") as stream:
+            curve = [{"elapsed_seconds": float(row["elapsed_seconds"]), "best_f1": float(row["best_f1"])}
+                     for row in csv.DictReader(stream)]
+    return sorted(curve, key=lambda point: point["elapsed_seconds"])
+
+
+def _run_trace(evolution, saved, budget):
+    """Recompute legacy summaries from the archived trace with today's measurement rules."""
+    events = (_load(evolution / "loop_trace.json") or {}).get("traceEvents") or []
+    spans = [event for event in events if event.get("ph") == "X"]
+    origin = run_start_us(spans)
+    if origin is None:
+        return saved, events, None, None, None
+
+    first_span = min(event["ts"] for event in spans)
+    last_span = max(event["ts"] + event["dur"] for event in spans)
+    end = min((last_span - origin) / 1e6, budget)
+    hardware = saved.get("hardware_limit") or {}
+    weights_gb = hardware.get("weights_gb")
+    weights_gib = weights_gb * 1e9 / 2**30 if weights_gb else None
+    trace = summarize(events, evolution / "traces", weights_gib,
+                      hardware.get("assumed_memory_bandwidth_gb_per_s", 300.0), budget_seconds=budget)
+    return trace, events, origin, end, (first_span - origin) / 1e6
+
+
+def _history(events, origin, end, trace_offset, trace, curve, target_f1):
+    history = _series(events, origin, end) if origin is not None else []
+    best_key = "progress/best_search_f1"
+    history.extend({"elapsed_seconds": point["elapsed_seconds"], best_key: point["best_f1"]}
+                   for point in curve)
+    if end is not None and curve and curve[-1]["elapsed_seconds"] < end:
+        history.append({"elapsed_seconds": end, best_key: curve[-1]["best_f1"]})
+    if end is not None and target_f1 is not None:
+        history.extend({"elapsed_seconds": seconds, "progress/target_search_f1": target_f1}
+                       for seconds in (0.0, end))
+
+    if trace_offset is not None:
+        for row in trace.get("timeline") or []:
+            seconds = trace_offset + row["through_second"]
+            history.append({
+                "elapsed_seconds": min(end, seconds),
+                "timeline/output_tokens_per_second": row.get("output_tokens_per_second_while_generating"),
+                "timeline/requests_finished": row.get("requests_finished"),
+                "timeline/gpu_utilization_percent": row.get("mean_gpu_utilization_percent"),
+                "timeline/time_to_first_token_seconds": row.get("mean_time_to_first_token_seconds"),
+                "timeline/inter_token_latency_seconds": row.get("mean_inter_token_latency_seconds"),
+            })
+    return [{key: value for key, value in row.items() if value is not None}
+            for row in sorted(history, key=lambda row: row["elapsed_seconds"])]
 
 
 def build_run(seed_dir, configuration, suite_name, target_f1=None, server_startup=None):
     """Everything one seed contributes: name, config, summary numbers and series."""
     seed_dir = Path(seed_dir)
+    evolution = seed_dir / "evolution"
     summary_file = _load(seed_dir / "summary.json") or {}
-    meta = summary_file.get("run") or _load(seed_dir / "evolution/run_metadata.json") or {}
-    trace = summary_file.get("trace_summary") or _load(seed_dir / "evolution/trace_summary.json") or {}
-    best = (summary_file.get("best") or {}).get("metrics") or {}
+    meta = _load(evolution / "run_metadata.json") or summary_file.get("run") or {}
+    saved_trace = _load(evolution / "trace_summary.json") or summary_file.get("trace_summary") or {}
+    best = (summary_file.get("best") or _load(evolution / "best/best_program_info.json") or {}).get("metrics") or {}
     seed, budget = meta.get("seed"), meta.get("budget_seconds")
+    if seed != int(seed_dir.name.removeprefix("seed_")) or not budget:
+        raise ValueError(f"{seed_dir.name} needs matching seed and budget metadata")
+    if meta.get("exit_code", 0) not in (0, 124):
+        raise ValueError(f"{seed_dir.name} did not finish successfully")
+
+    trace, events, origin, end, trace_offset = _run_trace(evolution, saved_trace, budget)
+    curve = _curve(evolution, trace)
+    curve = [point for point in curve if 0 <= point["elapsed_seconds"] <= (budget if end is None else end)]
     commit = seed_dir / "git_commit.txt"
+    host = _load(seed_dir / "host.json") or {}
 
     config = {
         "configuration": configuration, "suite": suite_name, "seed": seed,
+        "run_type": "timed_run",
         "budget_seconds": budget, "target_search_f1": target_f1,
         "loop_workers": meta.get("workers"), "max_tokens": meta.get("max_tokens"),
         "warmup_outside_budget": meta.get("warmup_outside_budget"),
         "git_commit": commit.read_text().strip() if commit.exists() else None,
         "data_sha256": meta.get("data_sha256"),
         "software": _load(seed_dir / "software_versions.json"),
-        "host": _load(seed_dir / "host.json"),
+        "host": {key: host[key] for key in ("cpu_count", "mem_total") if key in host},
         "server": server_config(_load(seed_dir / "server_launch.json")),
-        "summary_stops_at_deadline": "window" in trace,
+        "summary_stops_at_deadline": origin is not None or "window" in trace,
     }
 
     stages = trace.get("stages") or {}
-    share = lambda name: (stages.get(name) or {}).get("share_of_wall")
     latency = trace.get("serving_latency") or {}
     mean = lambda name: (latency.get(name) or {}).get("mean_seconds")
     llm, programs, gpu = trace.get("llm") or {}, trace.get("programs") or {}, trace.get("gpu") or {}
     limit = trace.get("hardware_limit") or {}
-    curve = trace.get("best_f1_curve") or []
-    to_target = next((p["elapsed_seconds"] for p in curve if target_f1 is not None and p["best_f1"] >= target_f1), None)
-    generation, grading = share(GENERATION), share(GRADING)
+    to_target = time_to_target(curve, target_f1) if target_f1 is not None else None
+    saved_f1 = best.get("combined_score")
+    best_f1 = max((point["best_f1"] for point in curve), default=None)
+    if best_f1 is None and not trace.get("best_f1_curve"):
+        best_f1 = trace.get("final_best_f1")
+        if best_f1 is None:
+            best_f1 = saved_f1
+    target_status = "unknown"
+    if to_target is not None:
+        target_status = "reached"
+    elif best_f1 is not None and target_f1 is not None and best_f1 < target_f1:
+        target_status = "not_reached"
     peak = gpu.get("peak_memory_used_mib")
 
-    heldout = ((_load(seed_dir / "heldout.json") or summary_file.get("heldout") or {}).get("pooled")) or {}
+    program = evolution / "best/best_program.py"
+    heldout_record = _load(seed_dir / "heldout.json") or summary_file.get("heldout") or {}
+    program_hash = heldout_record.get("program_sha256")
+    if program_hash and program.is_file() and hashlib.sha256(program.read_bytes()).hexdigest() != program_hash:
+        heldout_record = {}
+    # A legacy winner saved after the deadline can differ from the timed winner.
+    if saved_f1 is not None and best_f1 != saved_f1:
+        best, heldout_record = {}, {}
+    heldout = heldout_record.get("pooled") or {}
     summary = {
         # Did it get faster, and did quality hold.
-        "summary/best_search_f1": best.get("combined_score", trace.get("final_best_f1")),
+        "summary/best_search_f1": best_f1,
         "summary/precision": best.get("precision"), "summary/recall": best.get("recall"),
         "summary/heldout_f1": heldout.get("f1"), "summary/heldout_precision": heldout.get("precision"),
         "summary/heldout_recall": heldout.get("recall"),
-        "summary/reached_target": to_target is not None if target_f1 is not None else None,
+        "summary/heldout_evaluated": heldout.get("f1") is not None,
+        "summary/target_status": target_status,
+        "summary/reached_target": target_status == "reached" if target_status != "unknown" else None,
         "summary/seconds_to_target_f1": to_target,
+        "summary/search_budget_seconds": budget,
+        "summary/traced_wall_seconds": trace.get("traced_wall_seconds"),
         "summary/output_tokens_per_second": llm.get("output_tokens_per_second_while_generating"),
         "summary/output_tokens_per_second_of_run": llm.get("output_tokens_per_second_of_wall"),
         "summary/time_to_first_token_seconds": mean("time_to_first_token"),
@@ -198,19 +285,16 @@ def build_run(seed_dir, configuration, suite_name, target_f1=None, server_startu
         "summary/programs_valid": programs.get("valid"),
         "summary/programs_distinct_valid": programs.get("distinct_valid_programs"),
         "summary/valid_programs_per_hour": programs.get("valid_programs_per_hour"),
-        "summary/peak_gpu_memory_gib": peak / 1024 if peak else None,
+        "summary/peak_gpu_memory_gib": peak / 1024 if peak is not None else None,
         "summary/server_startup_seconds": (server_startup or {}).get("startup_seconds"),
         # Where the time went.
-        "diagnostic/share_of_run_generating": generation,
-        "diagnostic/share_of_run_grading": grading,
-        "diagnostic/share_of_run_other": (
-            max(0.0, 1 - generation - grading) if generation is not None and grading is not None else None),
         "diagnostic/request_queue_seconds": mean("queue_time"),
         "diagnostic/request_prefill_seconds": mean("prefill_time"),
         "diagnostic/request_decode_seconds": mean("decode_time"),
         "diagnostic/decode_tokens_per_second": limit.get("decode_tokens_per_s"),
         "diagnostic/tokens_per_decode_step": limit.get("tokens_per_decode_step"),
         "diagnostic/weight_gb_read_per_second": limit.get("weight_bytes_moved_gb_per_s"),
+        "diagnostic/fraction_of_memory_bandwidth": limit.get("fraction_of_memory_bandwidth"),
         "diagnostic/gpu_utilization_percent": gpu.get("mean_utilization_percent"),
         "diagnostic/gpu_utilization_during_requests_percent": gpu.get("mean_utilization_during_llm_requests"),
         "diagnostic/gpu_utilization_outside_requests_percent": gpu.get("mean_utilization_outside_llm_requests"),
@@ -220,6 +304,14 @@ def build_run(seed_dir, configuration, suite_name, target_f1=None, server_startu
         "diagnostic/prompt_tokens": llm.get("prompt_tokens"),
         "diagnostic/completion_tokens": llm.get("completion_tokens"),
     }
+    wall = trace.get("traced_wall_seconds")
+    breakdown = trace.get("wall_breakdown_seconds") or {}
+    if wall and all(part in breakdown for part in WALL_PARTS):
+        for part in WALL_PARTS:
+            summary[f"diagnostic/wall_share/{part}"] = breakdown[part] / wall
+        summary["diagnostic/share_of_run_generating"] = (breakdown["llm_only"] + breakdown["overlap"]) / wall
+        summary["diagnostic/share_of_run_grading"] = (breakdown["evaluation_only"] + breakdown["overlap"]) / wall
+        summary["diagnostic/share_of_run_other"] = breakdown["other"] / wall
     # Per-stage totals as plain numbers; a W&B table would record a local file path.
     for name, row in stages.items():
         summary[f"diagnostic/stage_seconds/{name}"] = row.get("total_seconds")
@@ -227,25 +319,12 @@ def build_run(seed_dir, configuration, suite_name, target_f1=None, server_startu
         summary[f"diagnostic/stage_median_seconds/{name}"] = row.get("median_seconds")
     summary = {key: value for key, value in summary.items() if value is not None}
 
-    events = (_load(seed_dir / "evolution/loop_trace.json") or {}).get("traceEvents") or []
-    origin = next((e["ts"] - e["args"]["elapsed_seconds"] * 1e6 for e in events
-                   if e.get("name") == "iteration_result" and (e.get("args") or {}).get("elapsed_seconds") is not None),
-                  None)
-    history = _series(events, origin, budget) if origin is not None else []
-    for row in trace.get("timeline") or []:
-        entry = {"elapsed_seconds": float(row["from_second"] + 60),
-                 "timeline/output_tokens_per_second": row.get("output_tokens_per_second_while_generating"),
-                 "timeline/requests_finished": row.get("requests_finished"),
-                 "timeline/gpu_utilization_percent": row.get("mean_gpu_utilization_percent"),
-                 "timeline/time_to_first_token_seconds": row.get("mean_time_to_first_token_seconds"),
-                 "timeline/inter_token_latency_seconds": row.get("mean_inter_token_latency_seconds")}
-        history.append({key: value for key, value in entry.items() if value is not None})
-    history.sort(key=lambda row: row["elapsed_seconds"])
+    history = _history(events, origin, end, trace_offset, trace, curve, target_f1)
 
     return {
         "name": f"{configuration}-seed{seed}", "id": re.sub(r"[^A-Za-z0-9_-]", "-", f"{suite_name}-seed{seed}"),
         "group": configuration, "job_type": "timed_run", "config": config, "summary": summary, "history": history,
-        "best_program": seed_dir / "evolution/best/best_program.py",
+        "best_program": program if saved_f1 is not None and best_f1 == saved_f1 else None,
     }
 
 
@@ -265,7 +344,7 @@ def build_kernel_profile(suite_dir, configuration, suite_name):
     return {
         "name": f"{configuration}-kernel-profile", "group": configuration, "job_type": "kernel_profile",
         "id": re.sub(r"[^A-Za-z0-9_-]", "-", f"{suite_name}-kernel-profile"),
-        "config": {"configuration": configuration, "suite": suite_name,
+        "config": {"configuration": configuration, "suite": suite_name, "run_type": "kernel_profile",
                    "note": "Profiler on; one request, not timed. Do not compare its speed with timed runs.",
                    "top_kernels": [{"kernel": k.get("name"), "share_of_kernel_time": k.get("share")}
                                    for k in kernel.get("top_kernels") or []]},
@@ -276,9 +355,15 @@ def build_kernel_profile(suite_dir, configuration, suite_name):
 
 def build_suite(suite_dir, configuration):
     suite_dir = Path(suite_dir)
+    status = suite_dir / "status.txt"
+    if status.is_file() and status.read_text().strip() != "complete":
+        raise ValueError("The suite has not finished successfully")
     cross = _load(suite_dir / "baseline_summary.json") or {}
     runs = [build_run(seed_dir, configuration, suite_dir.name, cross.get("target_search_f1"), cross.get("server_startup"))
-            for seed_dir in sorted(suite_dir.glob("seed_*")) if seed_dir.is_dir()]
+            for seed_dir in sorted(suite_dir.glob("seed_*"))
+            if seed_dir.is_dir() and re.fullmatch(r"seed_\d+", seed_dir.name)]
+    if not runs:
+        raise ValueError("No seed_* runs found in the suite")
     profile = build_kernel_profile(suite_dir, configuration, suite_dir.name)
     return runs + ([profile] if profile else [])
 
@@ -293,23 +378,25 @@ def upload(payload, project, entity=None, offline=False, directory=None, include
         console="off", host="single-gpu-vm", username="uploader",
         program="upload_wandb.py", program_relpath="upload_wandb.py",
     )
-    run = wandb.init(
+    if directory:
+        Path(directory).mkdir(parents=True, exist_ok=True)
+    with wandb.init(
         project=project, entity=entity, id=payload["id"], name=payload["name"], group=payload["group"],
         job_type=payload["job_type"], config=payload["config"], mode="offline" if offline else "online",
+        resume=None if offline else "never",
         dir=str(directory) if directory else None, settings=settings,
-    )
-    run.define_metric("elapsed_seconds")
-    for prefix in ("progress", "requests", "gpu", "server", "timeline"):
-        run.define_metric(f"{prefix}/*", step_metric="elapsed_seconds")
-    for row in payload["history"]:
-        run.log(row)
-    run.summary.update(payload["summary"])
-    program = payload.get("best_program")
-    if include_best_program and program and Path(program).exists():
-        artifact = wandb.Artifact(f"best-program-{payload['id']}", type="detector")
-        artifact.add_file(str(program), name="best_program.py")
-        run.log_artifact(artifact)
-    run.finish()
+    ) as run:
+        run.define_metric("elapsed_seconds")
+        for prefix in ("progress", "requests", "gpu", "server", "timeline"):
+            run.define_metric(f"{prefix}/*", step_metric="elapsed_seconds")
+        for row in payload["history"]:
+            run.log(row)
+        run.summary.update(payload["summary"])
+        program = payload.get("best_program")
+        if include_best_program and program and program.is_file():
+            artifact = wandb.Artifact(f"best-program-{payload['id']}", type="detector")
+            artifact.add_file(str(program), name="best_program.py")
+            run.log_artifact(artifact)
 
 
 def describe(payload):
@@ -330,15 +417,22 @@ def main(argv=None):
     parser.add_argument("--configuration", required=True, help="Label shared by the seeds, e.g. baseline, batching")
     parser.add_argument("--project", default="thetaevolve-single-gpu")
     parser.add_argument("--entity", help="W&B user or team that owns the project")
-    parser.add_argument("--offline", action="store_true", help="Write the W&B files locally; send with `wandb sync`")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="Write the W&B files locally; send with `wandb sync`")
+    mode.add_argument("--dry-run", action="store_true", help="Print what would be sent; W&B is not imported")
     parser.add_argument("--dir", type=Path, help="Where W&B keeps its local files (default: <suite>/..)")
-    parser.add_argument("--dry-run", action="store_true", help="Print what would be sent; W&B is not imported")
+    parser.add_argument("--run-id", action="append", help="Upload only this ID from --dry-run; repeat for multiple IDs")
     parser.add_argument("--include-best-program", action="store_true", help="Also upload each seed's best detector")
     args = parser.parse_args(argv)
-    payloads = build_suite(args.suite, args.configuration)
-    if not payloads:
-        print(f"No seed_* runs found in {args.suite}", file=sys.stderr)
-        return 1
+    try:
+        payloads = build_suite(args.suite, args.configuration)
+        if args.run_id:
+            missing = set(args.run_id) - {payload["id"] for payload in payloads}
+            if missing:
+                raise ValueError(f"Unknown run IDs: {', '.join(sorted(missing))}")
+            payloads = [payload for payload in payloads if payload["id"] in args.run_id]
+    except ValueError as error:
+        parser.exit(2, f"upload_wandb.py: {error}\n")
     if args.dry_run:
         print("\n\n".join(describe(payload) for payload in payloads))
         return 0
