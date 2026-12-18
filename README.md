@@ -206,10 +206,10 @@ python examples/anomaly_detection/score_heldout.py \
   --data "$HPML_HELDOUT_DATA"
 ```
 
-Unit tests (no GPU, dataset or LLM needed), from the repository root:
+Unit tests (no GPU or LLM needed), from `openevolve_adapted/`:
 
 ```bash
-python -m unittest discover -s openevolve_adapted/examples/anomaly_detection/tests -v
+python -m unittest discover -s examples/anomaly_detection/tests -v
 ```
 
 ### 6.5 Profiling
