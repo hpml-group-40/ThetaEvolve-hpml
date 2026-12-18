@@ -1,0 +1,31 @@
+{
+  "new_archive": "thetaevolve-20261215T070500.892368Z.zip",
+  "new_archive_sha256": "79a19f4d517549f2b7f00239286fc3a0adc6dabdb192c14c83abd3531273e4b0",
+  "reference_archive": "bf16-reference.zip",
+  "reference_archive_sha256": "deac83a6efbc190aaeec3244bd84236e5605dff01bcecf19410da999ce14ba1a",
+  "timed_runs": 24,
+  "new_timed_runs": 18,
+  "archived_bf16_timed_runs": 6,
+  "new_completed_profiles": 6,
+  "replay_distinct_prompt_pairs": 1531,
+  "replay_token_length_pairs": 3609,
+  "replay_sha256": "85e3ad50f52c1736f47f43dfa027c802bb0543a617fe036248b5ae585d9b951b",
+  "controls_same_for_new_suites": {
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "budget_seconds": 900,
+    "dataset_sha256": {
+      "kpi_search.npz": "95e722dd68ab209d146c7037a41b533636b4763974390c3b6cf0520ad591404d",
+      "kpi_search_labels.npz": "c17c06157bf74e806016c37127917c17492a50e72db0d6d86d96496e5be8653a",
+      "kpi_heldout.npz": "9b3bb60156b28f2f07ae55475ccf777c7ebae29da068a18c4859ef8f7d2d6ae9"
+    },
+    "git_commit": "60f1fd0a1de88b03acffc9c793d045a15587fefb",
+    "tracked_diff_sha256": "99e6a24ef42e05439428acd6e810269af62bb746371093dc6d1855be0895230f"
+  },
+  "gpu_driver_at_34_workers": "580.196.07",
+  "historical_bf16_single_worker_driver": "580.178.04",
+  "profile_adjustment": "Reclassified symbol names containing marlin::Marlin< using the raw CUDA duration."
+}

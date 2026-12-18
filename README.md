@@ -109,7 +109,7 @@ Source: [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.
 ├── LICENSE
 ├── Results/anomaly_detection/      # our result summaries and figures
 │   ├── baseline_bf16_w1/           # 1-worker baseline: summaries, protocol, analysis figures
-│   ├── batched_bf16_w34/           # 34-worker batched runs: summaries, kernel profile summary
+│   ├── batched_bf16_w34/           # 34-worker batched runs: summaries, protocol, analysis figures
 │   └── quantization/               # data/ (CSV tables), figures/, evidence/, results write-up
 ├── deliverables/                   # final report PDF and presentation
 └── openevolve_adapted/
@@ -130,8 +130,9 @@ Source: [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.
             ├── run_baseline.sh, run_baseline_suite.sh
             ├── batch_sweep.py          # batch-size sweep
             ├── trace_summary.py, analyze_kernel_trace.py, gpu_monitor.py
+            ├── analyze_hpml.py        # BF16 suite tables and figures
             ├── upload_wandb.py, wandb_report.py
-            └── quantization/           # runner.py, analyze.py, plots.py, models.json
+            └── quantization/           # experiment runner, archive analysis, figure generation
 ```
 
 The remaining top-level folders (`slime/`, `examples/`, `docs/`, `scripts/`, ...) come from upstream ThetaEvolve and are not used by our experiments.
@@ -224,6 +225,8 @@ HPML_PROFILE_ONLY=1 HPML_WORKERS=34 HPML_MAX_NUM_SEQS=64 \
 
 Each timed run also writes `evolution/loop_trace.json` (loop spans, viewable in Perfetto), `trace_summary.json`, `traces/gpu_samples.csv` and `traces/vllm_metrics.csv`.
 
+To turn saved suite outputs into tables and figures on a CPU, see the [BF16 analysis commands](openevolve_adapted/examples/anomaly_detection/single_gpu/README.md#analyze-saved-bf16-suites) and the [quantization archive and plotting commands](openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/README.md#rebuild-the-reported-tables-and-figures).
+
 ### 6.6 Quickstart: Headline Result
 
 These commands reproduce the headline result in Section 4 (about 1 hour per suite on one NVIDIA L4, plus the model download):
@@ -265,6 +268,8 @@ Runs are uploaded after they finish with [`upload_wandb.py`](openevolve_adapted/
 ![Fixed-concurrency comparison at 34 workers](Results/anomaly_detection/quantization/figures/quantization_fixed.png)
 
 ![Baseline: best search F1 over time](Results/anomaly_detection/baseline_bf16_w1/analysis/best_f1_vs_elapsed.png)
+
+[Batched BF16 search progress](Results/anomaly_detection/batched_bf16_w34/analysis/best_f1_vs_elapsed.png)
 
 ---
 

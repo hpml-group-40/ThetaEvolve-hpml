@@ -203,9 +203,30 @@ train_log.txt
 # local artifacts
 DeepSeek-R1-0528-Qwen3-8B/
 Nemotron-Research-Reasoning-Qwen-1.5B/
-Results/
 data/
 run.sh
+
+# Published anomaly detection results inside the local results tree
+/Results/*
+!/Results/anomaly_detection/
+/Results/anomaly_detection/**
+!/Results/anomaly_detection/*/
+!/Results/anomaly_detection/*/*.md
+!/Results/anomaly_detection/*/*summary.csv
+!/Results/anomaly_detection/*/*summary.json
+!/Results/anomaly_detection/*/analysis/
+!/Results/anomaly_detection/*/analysis/*.csv
+!/Results/anomaly_detection/*/analysis/*.md
+!/Results/anomaly_detection/*/analysis/*.png
+!/Results/anomaly_detection/quantization/data/
+!/Results/anomaly_detection/quantization/data/*.csv
+!/Results/anomaly_detection/quantization/evidence/
+!/Results/anomaly_detection/quantization/evidence/*.csv
+!/Results/anomaly_detection/quantization/evidence/*.json
+!/Results/anomaly_detection/quantization/evidence/*.tsv
+!/Results/anomaly_detection/quantization/figures/
+!/Results/anomaly_detection/quantization/figures/*.pdf
+!/Results/anomaly_detection/quantization/figures/*.png
 
 # local virtual environments and VM records
 .venv*/

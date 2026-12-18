@@ -6,7 +6,7 @@
 
 We tested lower-precision versions of the same coding model to see whether ThetaEvolve could try detector edits faster and still find good detectors. **FP8 led on output throughput at 34 workers.** It gave 17.2% more output tokens/s and 13.5% more valid candidates/min than BF16 and reached the search target in 25.5 s versus 46.9 s. **BF16 scored better on held-out data on average**, 0.330 versus 0.259. Most of that difference came from one seed, so these three runs show a speed–quality tradeoff with substantial quality variability.
 
-**All planned runs finished.** The package has 18 new timed runs, six CUDA profiles, and two concurrency sweeps. Six archived BF16 runs bring the comparison to 24 timed runs in total. Everything below uses the verified measurements in `data/` and the source archives in `raw/`.
+**All planned runs finished.** The team package has 18 new timed runs, six CUDA profiles, and two concurrency sweeps. Six archived BF16 runs bring the comparison to 24 timed runs in total. The measured tables are in `data/`, and the source archives are in the team package’s `raw/` directory.
 
 ## The main results at 34 workers
 
@@ -71,7 +71,7 @@ Use the same denominator throughout a comparison. The 213.2 vs 181.8 output toke
 
 ## Evidence and references
 
-The campaign and historical archives, dataset files, full checkpoint revisions, replay results, checksums, and trace evidence are in the package. `START-HERE.md` explains where to find them and how to reproduce the tables and plots. `overleaf/quantization.tex` is the report section ready to insert.
+The team package contains the campaign and historical archives and the Overleaf source. The repository includes the measured tables, plots, and checksum evidence. [Rebuild commands](../../../openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/README.md#rebuild-the-reported-tables-and-figures)
 
 - Serving software and launch options are documented in the version used for the runs. [vLLM 0.11.0](https://docs.vllm.ai/en/v0.11.0/cli/serve.html)
 - GPTQ and AWQ method references. [GPTQ](https://arxiv.org/abs/2210.17323) · [AWQ](https://arxiv.org/abs/2306.00978)

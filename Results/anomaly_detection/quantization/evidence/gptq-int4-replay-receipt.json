@@ -1,0 +1,95 @@
+{
+  "format": "gptq-int4",
+  "prompt_pool_size": 1531,
+  "warmup_seconds": 60.0,
+  "measure_seconds": 180.0,
+  "think_seconds": 1.3,
+  "recommendation": {
+    "batch_size": 24,
+    "fastest_size": 42,
+    "close_enough": 0.9,
+    "first_failed_size": null,
+    "first_failure": null,
+    "throughput_still_rising": false
+  },
+  "trials": [
+    {
+      "size": 24,
+      "seconds_measured": 180.0,
+      "requests_finished": 196,
+      "requests_per_s": 1.0890407446456263,
+      "output_tokens_per_s": 200.50017995172155,
+      "mean_request_seconds": 20.76787055985213,
+      "inter_token_ms": 102.00278869281308,
+      "peak_kv_cache_usage": 0.18650492797573914,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    },
+    {
+      "size": 34,
+      "seconds_measured": 179.9,
+      "requests_finished": 212,
+      "requests_per_s": 1.178454237411525,
+      "output_tokens_per_s": 199.29217603621694,
+      "mean_request_seconds": 27.396378722608308,
+      "inter_token_ms": 148.418630121954,
+      "peak_kv_cache_usage": 0.25966641394996204,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    },
+    {
+      "size": 42,
+      "seconds_measured": 180.0,
+      "requests_finished": 213,
+      "requests_per_s": 1.1833272960566286,
+      "output_tokens_per_s": 204.51562323818152,
+      "mean_request_seconds": 34.60170117075573,
+      "inter_token_ms": 182.54825456486378,
+      "peak_kv_cache_usage": 0.3172858225928734,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    },
+    {
+      "size": 50,
+      "seconds_measured": 179.9,
+      "requests_finished": 207,
+      "requests_per_s": 1.1506417330243452,
+      "output_tokens_per_s": 217.1044162644051,
+      "mean_request_seconds": 42.3537357759274,
+      "inter_token_ms": 204.68619210483592,
+      "peak_kv_cache_usage": 0.3848875410664645,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    },
+    {
+      "size": 58,
+      "seconds_measured": 180.0,
+      "requests_finished": 206,
+      "requests_per_s": 1.144262659942766,
+      "output_tokens_per_s": 211.13867945186644,
+      "mean_request_seconds": 50.17987735305335,
+      "inter_token_ms": 248.57810339242323,
+      "peak_kv_cache_usage": 0.4394743492544857,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    },
+    {
+      "size": 64,
+      "seconds_measured": 180.0,
+      "requests_finished": 198,
+      "requests_per_s": 1.0999965812044954,
+      "output_tokens_per_s": 203.08825768945218,
+      "mean_request_seconds": 58.59497628127777,
+      "inter_token_ms": 288.48682968731754,
+      "peak_kv_cache_usage": 0.494882486732373,
+      "preemptions": 0.0,
+      "failed_requests": 0,
+      "stopped_early": null
+    }
+  ]
+}

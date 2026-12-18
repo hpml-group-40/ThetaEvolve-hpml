@@ -135,6 +135,19 @@ The 8192-token context includes prompt **and** output. Leave room for the 4096 o
 
 Other possible experiments after identifying the bottleneck are CPU verifier data reuse, reducing repeated database snapshots, and avoiding excessive checkpoint/plotting work. Measure these first. Changing the model, token cap, population, prompts or acceptance logic also changes the search problem and should not be presented as a pure runtime optimization.
 
+## Analyze saved BF16 suites
+
+From the repository root, use a Python environment with Matplotlib. Pass each suite separately to group its three seeds.
+
+```bash
+python3 openevolve_adapted/examples/anomaly_detection/single_gpu/analyze_hpml.py \
+  ../baseline_suite_20261122_v2 --output /tmp/hpml-baseline-analysis
+python3 openevolve_adapted/examples/anomaly_detection/single_gpu/analyze_hpml.py \
+  ../batch34_suite_20261210_v2 --output /tmp/hpml-batched-analysis
+```
+
+The script writes per-seed metrics, a cross-seed summary, diagnostics, and plots for search F1, wall time, and prefill and decode latency. The published reports are in [Results/anomaly_detection](../../../../Results/anomaly_detection). Paths inside their archived CSVs refer to the original suite directories.
+
 ## Batch sweep: choosing the batch size
 
 `batch_sweep.py` replays the prompts saved by a finished suite against a running server at several batch sizes. It does not run the search. A batch size is a number of stand-in workers; each sends a request, waits for the reply, pauses for the median grading time (1.3 s) and sends the next.

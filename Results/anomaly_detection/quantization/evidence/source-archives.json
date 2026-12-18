@@ -1,0 +1,37 @@
+[
+  {
+    "path": "raw/thetaevolve-20261215T070500.892368Z.zip",
+    "source_filename": "thetaevolve-20261215T070500.892368Z.zip",
+    "sha256": "79a19f4d517549f2b7f00239286fc3a0adc6dabdb192c14c83abd3531273e4b0",
+    "bytes": 111155623,
+    "contents": "Complete quantized run archive with results, traces, and replay data"
+  },
+  {
+    "path": "raw/bf16-reference.zip",
+    "source_filename": "bf16-reference.zip",
+    "sha256": "deac83a6efbc190aaeec3244bd84236e5605dff01bcecf19410da999ce14ba1a",
+    "bytes": 2473567,
+    "contents": "Curated BF16 reference used for the published tables, including verified one-worker held-out backfill"
+  },
+  {
+    "path": "raw/bf16-original/baseline_suite_20261122_v2.zip",
+    "source_filename": "baseline_suite_20261122_v2.zip",
+    "sha256": "c66a13b53f2d94e69cdfd3b7ac034ea959a9af9054ba1adf0436593db857e43a",
+    "bytes": 6638859,
+    "contents": "Original corrected BF16 one-worker runs and diagnostics"
+  },
+  {
+    "path": "raw/bf16-original/batch34_suite_20261210_profile.zip",
+    "source_filename": "batch34_suite_20261210(1).zip",
+    "sha256": "edc03b289452a8ddba554d1bc638fdebd88dda8f357b00c0ef0051ed54477de2",
+    "bytes": 8729651,
+    "contents": "Original BF16 34-worker runs and updated batch-34 CUDA diagnostic"
+  },
+  {
+    "path": "raw/bf16-original/batch34_suite_20261210_with_sweeps.zip",
+    "source_filename": "batch34_suite_20261210-1(1).zip",
+    "sha256": "7e197c973556cd25bd5b97a174db384fa063c960d070ef039afcc54951dd1103",
+    "bytes": 3318024,
+    "contents": "Original BF16 34-worker runs with coarse and fine replay sweeps"
+  }
+]

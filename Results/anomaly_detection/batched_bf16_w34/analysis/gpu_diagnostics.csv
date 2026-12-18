@@ -1,0 +1,5 @@
+metric,value_pct,scope,profile_window_s,source
+gemv_share_of_gpu_event_time,,diagnostic profile,5.056670184570312,../diagnostic_profile/kernel_summary.json
+gpu_busy_time,95.10499470199215,diagnostic profile,5.056670184570312,../diagnostic_profile/kernel_summary.json
+inter_kernel_idle_time,4.895005298007849,diagnostic profile,5.056670184570312,../diagnostic_profile/kernel_summary.json
+peak_observed_kv_cache_usage,96.67946257197697,"seeds with samples: 42, 43, 44",,runs.csv

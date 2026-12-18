@@ -1,0 +1,17 @@
+stage	status
+fp8-w34-cap64 benchmark	complete
+fp8-w34-cap64 profile	complete
+gptq-int4-w34-cap64 benchmark	complete
+gptq-int4-w34-cap64 profile	complete
+gptq-int8-w34-cap64 benchmark	complete
+gptq-int8-w34-cap64 profile	complete
+awq-w34-cap64 benchmark	complete
+awq-w34-cap64 profile	complete
+fp8-w1-cap1 benchmark	complete
+fp8-w1-cap1 profile	complete
+FP8-derived replay export	complete
+fp8 sweep	complete
+fp8 tuned benchmark and profile	reused
+gptq-int4 sweep	complete
+gptq-int4 tuned benchmark	complete
+gptq-int4 tuned profile	complete
