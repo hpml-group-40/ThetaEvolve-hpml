@@ -12,14 +12,14 @@ This repository is a fork of [ThetaEvolve](README_thetaevolve.md). The original 
 
 - **Team ID:** 40
 - **Members:**
-  - Sonya Deng (sd4015, GitHub: @sonya0706): [main contribution]
+  - Sonya Deng (sd4015, GitHub: @sonya0706): Candidate evaluator and F1 validation, GPU profiling interpretation, end-to-end results analysis, and final presentation
   - Haven Qin (hq2230, GitHub: @qinhaven): GPU infrastructure, baseline experiments, quantization analysis, performance validation and final report
   - Alessandro Sayad (as8116, GitHub: @sandro7202004): [main contribution]
   - Patrick Shea (pbs2119, GitHub: @p-shea14): experiment design, forecast data, baseline runs, batch-size sweep and profiling
 
 ### Contribution Statements
 
-- **Sonya Deng:** [statement]
+- **Sonya Deng:** I worked on the candidate evaluation and F1 validation pipeline (`evaluator_modular.py`, `verify.py`) and developed analysis scripts to process experimental results and compare inference performance with end-to-end search quality. I interpreted GPU profiling results and contributed to the Baseline Profiling and Bottleneck Analysis, Optimization I: Request Batching, and Discussion sections of the final report. I worked on the final presentation.
 - **Haven Qin:** I supported the GPU infrastructure setup on GCP and the baseline experiments. I analyzed the quantization results using `per_seed.csv` and `aggregate.csv`, comparing inference throughput, latency, GPU memory usage, and detector quality across BF16, FP8, and integer-quantized configurations. I contributed to the validation and interpretation of experimental results, examining how improvements in inference performance translated into end-to-end search quality. I also contributed to the quantization analysis, discussion, and conclusion of the final report.
 - **Alessandro Sayad:** [statement]
 - **Patrick Shea:** I helped design the experiment, including the choice of anomaly detection with F1 as the primary metric. I sourced, cleaned and cached the AIOps 2018 time-series forecasts from Granite TTM and added them to the repository. I configured and launched the baseline runs (`single_gpu/run_baseline.sh`, `run_baseline_suite.sh`, `BASELINE_PROTOCOL.md`), wrote the batch-size sweep (`batch_sweep.py`), and added the profiling and held-out scoring scripts (`trace_summary.py`, `analyze_kernel_trace.py`, `score_heldout.py`). I also contributed to the final report.
