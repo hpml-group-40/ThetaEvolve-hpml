@@ -14,14 +14,14 @@ This repository is a fork of [ThetaEvolve](README_thetaevolve.md). The original 
 - **Members:**
   - Sonya Deng (sd4015, GitHub: @sonya0706): Candidate evaluator and F1 validation, GPU profiling interpretation, end-to-end results analysis, and final presentation
   - Haven Qin (hq2230, GitHub: @qinhaven): GPU infrastructure, baseline experiments, quantization analysis, performance validation and final report
-  - Alessandro Sayad (as8116, GitHub: @sandro7202004): [main contribution]
+  - Alessandro Sayad (as8116, GitHub: @sandro7202004): Single-GPU vLLM infrastructure, quantization experiments, GPU profiling, and Weights & Biases experiment tracking.
   - Patrick Shea (pbs2119, GitHub: @p-shea14): experiment design, forecast data, baseline runs, batch-size sweep and profiling
 
 ### Contribution Statements
 
 - **Sonya Deng:** I worked on the candidate evaluation and F1 validation pipeline (`evaluator_modular.py`, `verify.py`) and developed analysis scripts to process experimental results and compare inference performance with end-to-end search quality. I interpreted GPU profiling results and contributed to the Baseline Profiling and Bottleneck Analysis, Optimization I: Request Batching, and Discussion sections of the final report. I worked on the final presentation.
 - **Haven Qin:** I supported the GPU infrastructure setup on GCP and the baseline experiments. I analyzed the quantization results using `per_seed.csv` and `aggregate.csv`, comparing inference throughput, latency, GPU memory usage, and detector quality across BF16, FP8, and integer-quantized configurations. I contributed to the validation and interpretation of experimental results, examining how improvements in inference performance translated into end-to-end search quality. I also contributed to the quantization analysis, discussion, and conclusion of the final report.
-- **Alessandro Sayad:** [statement]
+- **Alessandro Sayad:** I developed the single-GPU vLLM setup and contributed to the CPU and GPU tracing infrastructure. I implemented and ran quantization experiments using FP8, GPTQ INT4, GPTQ INT8, and AWQ INT4 to investigate inference throughput, GPU memory usage, and search quality. I also set up and completed the public Weights & Biases dashboard, consolidating the team's experimental results and verifying all 35 experiment records.
 - **Patrick Shea:** I helped design the experiment, including the choice of anomaly detection with F1 as the primary metric. I sourced, cleaned and cached the AIOps 2018 time-series forecasts from Granite TTM and added them to the repository. I configured and launched the baseline runs (`single_gpu/run_baseline.sh`, `run_baseline_suite.sh`, `BASELINE_PROTOCOL.md`), wrote the batch-size sweep (`batch_sweep.py`), and added the profiling and held-out scoring scripts (`trace_summary.py`, `analyze_kernel_trace.py`, `score_heldout.py`). I also contributed to the final report.
 
 ## Submission Links
@@ -30,8 +30,8 @@ This repository is a fork of [ThetaEvolve](README_thetaevolve.md). The original 
 | --- | --- |
 | GitHub repository | https://github.com/hpml-group-40/ThetaEvolve-hpml |
 | Experiment-tracking dashboard (public) | [W&B report: ThetaEvolve HPML Group 40](https://forge.coreweave.com/wandb/sandro-sayad2004-columbia-university/thetaevolve-single-gpu/reports/ThetaEvolve-HPML-Group-40--VmlldzoxODQyMTMwMQ==) |
-| Final report | [`deliverables/Team40_HPML_Final_Report.pdf`](deliverables/) |
-| Final presentation | [`deliverables/Team40_HPML_Final_Presentation.pptx`](deliverables/) |
+| Final report | [`deliverables/Team40_HPML_Final_Report.pdf`](deliverables/Team40_HPML_Final_Report.pdf) |
+| Final presentation | [`deliverables/Team40_HPML_Final_Presentation.pptx`](deliverables/Team40_HPML_Final_Presentation.pptx) |
 
 The report and presentation in `deliverables/` are the same files uploaded to CourseWorks.
 
@@ -88,13 +88,13 @@ Quantized checkpoints, all at 34 workers on the same L4:
 | --- | --- | --- | --- | --- | --- |
 | BF16 (optimized, reference) | 177.8 | 40.8 | 0.640 | 0.330 | 14.25 |
 | FP8 | 204.3 | 46.3 | 0.605 | 0.259 | 8.14 |
-| GPTQ INT4 | 185.6 | 34.2 | 0.596 | 0.257 | 5.18 |
+| GPTQ INT4 | 185.6 | 34.2 | 0.596 | 0.256 | 5.18 |
 | GPTQ INT8 | 138.0 | 30.6 | 0.609 | 0.282 | 8.24 |
 | AWQ INT4 | 156.9 | 46.7 | 0.558 | 0.216 | 5.20 |
 
 Source: [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv), with per-seed differences in [`paired_comparisons.csv`](Results/anomaly_detection/quantization/data/paired_comparisons.csv) and a plain-language summary in [`ThetaEvolve-Quantization-Results.md`](Results/anomaly_detection/quantization/ThetaEvolve-Quantization-Results.md).
 
-**Measurement method:** three independent runs per configuration (seeds 42, 43, 44), each with a 900-second search budget on the same GPU, model revision, data, prompt and sampling settings. Model startup and a fixed warm-up are outside the timer. Times use the host's monotonic clock. Throughput is the recorded token or candidate count divided by elapsed time including shutdown. vLLM `/metrics` is sampled at 1 Hz and `nvidia-smi` at 5 Hz. The CUDA kernel profiler runs only in a separate 5-second diagnostic run that is excluded from timing.
+**Measurement method:** three independent runs per configuration (seeds 42, 43, 44), each with a 900-second search budget on the same GPU, model revision, data, prompt and sampling settings. Model startup and a fixed warm-up are outside the timer. Times use the host's monotonic clock. Output tokens/s is calculated using elapsed time including shutdown cleanup, while the valid candidates/min values in the tables above are calculated over the 900-second search budget. Both versions of these metrics are available in the experiment records. vLLM `/metrics` is sampled at 1 Hz and `nvidia-smi` at 5 Hz. The CUDA kernel profiler runs only in a separate 5-second diagnostic run that is excluded from timing.
 
 **Headline result:** Batching 34 concurrent requests raised output throughput 12.1x on one NVIDIA L4 and raised the mean best search-set F1 after 15 minutes from 0.546 to 0.640; adding FP8 quantization raised throughput to 13.9x the baseline but did not find better detectors.
 
@@ -245,11 +245,16 @@ cat openevolve_adapted/outputs/baseline_suite_*/baseline_summary.csv
 ## 7. Experiment Tracking
 
 - **Dashboard:** [W&B report: ThetaEvolve HPML Group 40](https://forge.coreweave.com/wandb/sandro-sayad2004-columbia-university/thetaevolve-single-gpu/reports/ThetaEvolve-HPML-Group-40--VmlldzoxODQyMTMwMQ==)
-- **Platform:** Weights & Biases, project `thetaevolve-single-gpu`
-- **Run grouping:** runs are grouped by configuration rather than tagged. Each seed is one run with job type `timed_run`, and its W&B group is the configuration name. Each kernel-profile run has job type `kernel_profile`.
-- **Report or saved view:** the dashboard link above is the report that compares the configurations.
+- **Platform:** Weights & Biases
+- **Project:** `thetaevolve-single-gpu`
+- **Total records:** 35
+  - 24 timed experiments across 8 configurations and 3 seeds.
+  - 8 GPU kernel profiling experiments.
+  - 3 concurrency replay sweeps.
 
-Runs are uploaded after they finish with [`upload_wandb.py`](openevolve_adapted/examples/anomaly_detection/single_gpu/upload_wandb.py), so uploading cannot affect timing. The same numbers are in `Results/anomaly_detection/`.
+The dashboard includes search and held-out F1 scores, inference throughput, GPU metrics, memory allocation, search progress and separate profiling results.
+
+The results were uploaded from completed experiments, so W&B logging did not affect the measured experiment performance. The dashboard is publicly accessible without authentication.
 
 ---
 
@@ -286,6 +291,7 @@ Runs are uploaded after they finish with [`upload_wandb.py`](openevolve_adapted/
 | Claude Code | Writing the code for our evolutionary search setup | `openevolve_adapted/examples/anomaly_detection/`, changes under `openevolve_adapted/openevolve/` | Unit tests in `tests/`, code review, and repeated seeded runs |
 | Claude Code | Building the Weights & Biases dashboard | `single_gpu/upload_wandb.py`, `single_gpu/wandb_report.py` | Compared dashboard values with the run summary files |
 | Claude Code | Drafting this README | `README.md` | Checked every number against the report and the files in `Results/` |
+| ChatGPT | Assistance with code implementation, debugging, automated metric extraction, visualization, experiment tracking and technical documentation | `single_gpu/quantization/` (`runner.py`, `model.py`, `analyze.py`, `plots.py`, `models.json`, `experiment.json`, `README.md`), `single_gpu/` (`run.py`, `serve.py`, `run_baseline.sh`, `batch_sweep.py`, `gpu_monitor.py`, `analyze_kernel_trace.py`, `suite_summary.py`, `upload_wandb.py`, `wandb_report.py`, `README.md`), `tests/test_quantization.py`, `tests/test_profiling.py`, `HPML-WandB-Complete.py`, `README.md` | Code review, unit tests, execution on the GPU and verification against original experiment records |
 
 We did not use AI tools to design the experiments, interpret the results or write the report. By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
 
