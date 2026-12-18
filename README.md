@@ -1,219 +1,303 @@
-<div align="center">
+# HPML Final Project: Profiling and Optimizing LLM-Driven Evolutionary Search for Time-Series Anomaly Detection
 
-<!-- Yiping Wang, Shao-Rong Su, Zhiyuan Zeng, Eva Xu, Liliang Ren, Xinyu Yang, Zeyi Huang, Xuehai He, Luyao Ma, Baolin Peng, Hao Cheng, Pengcheng He, Weizhu Chen, Shuohang Wang, Simon Shaolei Du, Yelong Shen -->
+> **Course:** COMS 6998 High Performance Machine Learning, Columbia University
+> **Semester:** Fall 2026
+> **Instructor:** Dr. Kaoutar El Maghraoui
 
-# ThetaEvolve: Test-time Learning on Open Problems
+This repository is a fork of [ThetaEvolve](README_thetaevolve.md). The original project README is kept in [`README_thetaevolve.md`](README_thetaevolve.md). Our work is under [`openevolve_adapted/examples/anomaly_detection/`](openevolve_adapted/examples/anomaly_detection/).
 
+---
 
-[Yiping Wang](https://ypwang61.github.io/), 
-[Shao-Rong Su](https://www.linkedin.com/in/andysu0731/), 
-[Zhiyuan Zeng](https://zhiyuan-zeng.github.io/), 
-[Eva Xu](https://www.linkedin.com/in/evaxu9187/),
-[Liliang Ren](https://renll.github.io/), 
-[Xinyu Yang](https://xinyuyang.me/),
-[Zeyi Huang](https://oodbag.github.io/),
-[Xuehai He](https://sheehan1230.github.io/), 
-[Luyao Ma](https://www.linkedin.com/in/luyao-ma-4092a8273/),
-[Baolin Peng](https://www.microsoft.com/en-us/research/people/baolinpeng/), 
-[Hao Cheng](https://www.microsoft.com/en-us/research/people/chehao/), 
-[Pengcheng He](https://www.linkedin.com/in/pengcheng-he-42163729/),
-[Weizhu Chen](https://www.microsoft.com/en-us/research/people/wzchen/), 
-[Shuohang Wang](https://www.microsoft.com/en-us/research/people/shuowa/), 
-[Simon Shaolei Du*](https://simonshaoleidu.com/), 
-[Yelong Shen*](https://www.linkedin.com/in/yelong-shen-84b0122b/)
+## Team Information
 
-<br>
+- **Team ID:** 40
+- **Members:**
+  - Sonya Deng (sd4015, GitHub: @sonya0706): [main contribution]
+  - Haven Qin (hq2230): [main contribution]
+  - Alessandro Sayad (as8116, GitHub: @sandro7202004): [main contribution]
+  - Patrick Shea (pbs2119, GitHub: @p-shea14): experiment design, forecast data, baseline runs, batch-size sweep and profiling
 
-[![paper](https://img.shields.io/badge/paper-A42C25?style=for-the-badge&logo=arxiv&logoColor=white)](https://arxiv.org/abs/2511.23473)
-[![Code](https://img.shields.io/badge/Code-000000?style=for-the-badge&logo=github&logoColor=000&logoColor=white)](https://github.com/ypwang61/ThetaEvolve)
-[![X_Summary](https://img.shields.io/badge/X_Summary-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/ypwang61/status/1995493688848667097)
-<!-- [![📁_W&B_LOGS](https://img.shields.io/badge/📁_W&B_LOGS-fcd022?style=for-the-badge&logo=wandb&logoColor=000)](https://wandb.ai/yipingwanguw/verl_few_shot?nw=nwuseryipingwang22) -->
-<!-- [![Models/Dataset](https://img.shields.io/badge/Models/Dataset-fcd022?style=for-the-badge&logo=huggingface&logoColor=000)](https://huggingface.co/collections/ypwang61/one-shot-rlvr-6827f72c3359b2ffe75fc1a8) -->
+### Contribution Statements
 
-</div>
+- **Sonya Deng:** [statement]
+- **Haven Qin:** [statement]
+- **Alessandro Sayad:** [statement]
+- **Patrick Shea:** I helped design the experiment, including the choice of anomaly detection with F1 as the primary metric. I sourced, cleaned and cached the AIOps 2018 time-series forecasts from Granite TTM and added them to the repository. I configured and launched the baseline runs (`single_gpu/run_baseline.sh`, `run_baseline_suite.sh`, `BASELINE_PROTOCOL.md`), wrote the batch-size sweep (`batch_sweep.py`), and added the profiling and held-out scoring scripts (`trace_summary.py`, `analyze_kernel_trace.py`, `score_heldout.py`). I also contributed to the final report.
 
-## Outline
+## Submission Links
 
-We introduce **ThetaEvolve**, an open-source pipeline that simplifies (e.g., with single LLM) and extends AlphaEvolve to efficiently scale both ❄️in-context learning and 🔥RL training at test time.
+| Item | Link |
+| --- | --- |
+| GitHub repository | https://github.com/hpml-group-40/ThetaEvolve-hpml |
+| Experiment-tracking dashboard (public) | [W&B report: ThetaEvolve HPML Group 40](https://forge.coreweave.com/wandb/sandro-sayad2004-columbia-university/thetaevolve-single-gpu/reports/ThetaEvolve-HPML-Group-40--VmlldzoxODQyMTMwMQ==) |
+| Final report | [`deliverables/Team40_HPML_Final_Report.pdf`](deliverables/) |
+| Final presentation | [`deliverables/Team40_HPML_Final_Presentation.pptx`](deliverables/) |
 
-With ThetaEvolve, an 8B model can outperform AlphaEvolve on open optimization problems by scaling compute for inference or test-time RL🚀:
+The report and presentation in `deliverables/` are the same files uploaded to CourseWorks.
 
-⭕Circle packing:
+---
 
-* AlphaEvolve (Gemini-2.0-Flash/Pro) : 2.63586276
+## 1. Problem Statement
 
-* **Ours (R1-Qwen3-8B): 2.63598308**
+Evolutionary code search uses an LLM to write and improve programs: the LLM is shown a program and its score, writes a new version, and the best programs seed later rounds. We use it to evolve a Python rule that flags anomalies in time-series data, and under a fixed 15-minute budget the time spent generating code limits how many candidates the search can test. We targeted **inference**: a frozen Qwen2.5-Coder-7B-Instruct served by vLLM on one NVIDIA L4. The bottleneck we set out to address is **memory bandwidth** during autoregressive decoding.
 
-![Figure1](assets/f0.png)
+---
 
+## 2. Model and Setup
 
+- **Model:** Qwen2.5-Coder-7B-Instruct (7.6B parameters, BF16), revision `c03e6d358207e414f1eca0bb1891e29f1db0e242`, frozen (inference only). Quantized variants: FP8, GPTQ INT4, GPTQ INT8 and AWQ INT4 checkpoints pinned in [`quantization/models.json`](openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/models.json).
+- **Framework:** vLLM 0.11.0, PyTorch 2.8.0, Transformers 4.57.1, with the OpenEvolve search loop from ThetaEvolve.
+- **Dataset:** three univariate monitoring series from the [AIOps 2018 KPI Anomaly Detection dataset](https://github.com/NetManAIOps/KPI-Anomaly-Detection) (see that repository for terms of use). The earlier part of each series is the search split and the later part is the held-out split. Forecasts from [IBM Granite TinyTimeMixer](https://github.com/ibm-granite/granite-tsfm) are precomputed and cached for both splits (`kpi_search.npz`, `kpi_search_labels.npz`, `kpi_heldout.npz`, about 9.4 MB in total, included in this repository).
+- **Changes from the upstream implementation:** added the anomaly detection task (evaluator, initial detector, prompt, held-out scoring); a single-GPU vLLM path that does not use the original SLIME/SGLang/Ray training stack; per-request sampling seeds; dropping of unchanged replies before grading; loop, GPU and vLLM tracing; a batch-size sweep; and a quantization runner. See [`BASELINE_PROTOCOL.md`](openevolve_adapted/examples/anomaly_detection/single_gpu/BASELINE_PROTOCOL.md).
+- **Hardware:** 1x NVIDIA L4 (24 GB, 23,034 MiB usable), NVIDIA driver 580, 8 vCPUs, 32 GB RAM, Python 3.10.12.
 
+---
 
-## Setup
+## 3. Baseline, Bottleneck and Optimizations
 
-Our RL environment follows the same setup as [slime](https://github.com/THUDM/slime) and [OpenEvolve](https://github.com/codelion/openevolve). We use Docker (run in the ThetaEvolve folder):
+- **Baseline:** one worker (one request at a time, `--max-num-seqs 1`), BF16 weights and KV cache, FlashAttention, eager execution, prefix caching off. Three 15-minute runs (seeds 42, 43, 44): mean best search-set F1 **0.546**, **14.7** output tokens/s, **2.8** valid candidates/min.
+- **Bottleneck:** memory bandwidth during decoding. In one profiled run, LLM generation was 89.6% of combined generation and evaluation time. In a 4.8-second CUDA trace, matrix-vector multiplication (GEMV) was 89.9% of GPU kernel time. At batch size 1 the weight-only arithmetic intensity is about 1 FLOP/byte, against an L4 roofline ridge point of about 403 FLOPs/byte. Evidence: [`baseline_bf16_w1/kernel_summary.json`](Results/anomaly_detection/baseline_bf16_w1/kernel_summary.json), [`analysis/gpu_diagnostics.csv`](Results/anomaly_detection/baseline_bf16_w1/analysis/gpu_diagnostics.csv).
+
+| Hypothesis | Optimization | Predicted effect | Measured effect |
+| --- | --- | --- | --- |
+| Decoding re-reads all weights for every token. Sharing each weight read across B requests does more work per byte read. | Request batching: 34 concurrent workers (`--max-num-seqs 64`), chosen by a batch-size sweep | Weight-only arithmetic intensity rises from 1 to 34 FLOPs/byte, so aggregate tokens/s should rise until KV-cache capacity, compute or CPU overhead limits it. No numeric target was set in advance. | 12.1x output tokens/s (14.7 to 177.8), 14.5x valid candidates/min, search F1 0.546 to 0.640. GEMV disappeared from the trace and GEMM was 78.4% of GPU kernel time. |
+| Halving the weight bytes reduces memory traffic per decoding step and frees GPU memory for the KV cache. | FP8 weight quantization, on top of batching | Higher throughput. Counted as a success only if the search finds detectors at least as good as batched BF16. | +14.9% output tokens/s over batched BF16 (204.3 vs 177.8). Search F1 0.605 vs 0.640 and held-out F1 0.259 vs 0.330, so no quality gain. |
+| Smaller integer weights reduce memory traffic further. | GPTQ INT4, GPTQ INT8, AWQ INT4, on top of batching | Higher throughput than BF16 | Output tokens/s 185.6, 138.0 and 156.9 vs 177.8 for BF16. No F1 gain. |
+
+---
+
+## 4. Results Summary
+
+"Optimized" is batched BF16 with 34 workers. All values are means over seeds 42, 43 and 44, each with a 900-second search budget.
+
+| Metric | Baseline | Optimized | Change | Source (run or file) |
+| --- | --- | --- | --- | --- |
+| Best search-set F1 | 0.546 | 0.640 | +0.094 | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`search_f1`), [`per_seed.csv`](Results/anomaly_detection/quantization/data/per_seed.csv) |
+| Held-out F1 | 0.255 | 0.330 | +0.075 | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`heldout_f1`) |
+| Request latency (p50) | 11.1 s | 30.2 s | 2.7x slower | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`client_request_p50_s`) |
+| Mean inter-token latency | 59.7 ms | 161.6 ms | 2.7x slower | [`baseline_bf16_w1/baseline_summary.json`](Results/anomaly_detection/baseline_bf16_w1/baseline_summary.json), [`batched_bf16_w34/baseline_summary.json`](Results/anomaly_detection/batched_bf16_w34/baseline_summary.json) |
+| Throughput (output tokens/s) | 14.7 | 177.8 | 12.1x | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`output_tps_with_cleanup`) |
+| Throughput (valid candidates/min) | 2.8 | 40.8 | 14.5x | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`valid_per_min`) |
+| Time to search F1 of 0.50 | 176.5 s | 46.9 s | 3.8x faster | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`target_seconds`) |
+| Peak GPU memory | 20,778 MiB | 21,082 MiB | +304 MiB | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`peak_gpu_mib`) |
+| Model weights in GPU memory | 14.25 GiB | 14.25 GiB | none (same checkpoint) | [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv) (`weight_gib`) |
+
+Quantized checkpoints, all at 34 workers on the same L4:
+
+| Configuration | Output tokens/s | Valid candidates/min | Search F1 | Held-out F1 | Weights (GiB) |
+| --- | --- | --- | --- | --- | --- |
+| BF16 (optimized, reference) | 177.8 | 40.8 | 0.640 | 0.330 | 14.25 |
+| FP8 | 204.3 | 46.3 | 0.605 | 0.259 | 8.14 |
+| GPTQ INT4 | 185.6 | 34.2 | 0.596 | 0.257 | 5.18 |
+| GPTQ INT8 | 138.0 | 30.6 | 0.609 | 0.282 | 8.24 |
+| AWQ INT4 | 156.9 | 46.7 | 0.558 | 0.216 | 5.20 |
+
+Source: [`aggregate.csv`](Results/anomaly_detection/quantization/data/aggregate.csv), with per-seed differences in [`paired_comparisons.csv`](Results/anomaly_detection/quantization/data/paired_comparisons.csv) and a plain-language summary in [`ThetaEvolve-Quantization-Results.md`](Results/anomaly_detection/quantization/ThetaEvolve-Quantization-Results.md).
+
+**Measurement method:** three independent runs per configuration (seeds 42, 43, 44), each with a 900-second search budget on the same GPU, model revision, data, prompt and sampling settings. Model startup and a fixed warm-up are outside the timer. Times use the host's monotonic clock. Throughput is the recorded token or candidate count divided by elapsed time including shutdown. vLLM `/metrics` is sampled at 1 Hz and `nvidia-smi` at 5 Hz. The CUDA kernel profiler runs only in a separate 5-second diagnostic run that is excluded from timing.
+
+**Headline result:** Batching 34 concurrent requests raised output throughput 12.1x on one NVIDIA L4 and raised the mean best search-set F1 after 15 minutes from 0.546 to 0.640; adding FP8 quantization raised throughput to 13.9x the baseline but did not find better detectors.
+
+---
+
+## 5. Repository Structure
+
+```
+.
+├── README.md                       # this file
+├── README_thetaevolve.md           # original ThetaEvolve README
+├── LICENSE
+├── Results/anomaly_detection/      # our result summaries and figures
+│   ├── baseline_bf16_w1/           # 1-worker baseline: summaries, protocol, analysis figures
+│   ├── batched_bf16_w34/           # 34-worker batched runs: summaries, kernel profile summary
+│   └── quantization/               # data/ (CSV tables), figures/, evidence/, results write-up
+├── deliverables/                   # final report PDF and presentation
+└── openevolve_adapted/
+    ├── openevolve/                 # search loop (controller, LLM client, tracing)
+    └── examples/anomaly_detection/
+        ├── configs/                # evolution configs (vLLM and OpenRouter profiles)
+        ├── evaluators/             # CPU evaluator and verifier (pooled pointwise F1)
+        ├── initial_programs/       # starting detector
+        ├── prompts/                # task prompt
+        ├── score_heldout.py        # held-out scoring
+        ├── data/                   # the three KPI data files
+        ├── tests/                  # unit tests (no GPU or dataset needed)
+        └── single_gpu/
+            ├── README.md           # detailed setup, tracing and settings
+            ├── BASELINE_PROTOCOL.md
+            ├── requirements-vllm.txt   # pinned versions used for the reported results
+            ├── serve.py, run.py        # vLLM server and search launchers
+            ├── run_baseline.sh, run_baseline_suite.sh
+            ├── batch_sweep.py          # batch-size sweep
+            ├── trace_summary.py, analyze_kernel_trace.py, gpu_monitor.py
+            ├── upload_wandb.py, wandb_report.py
+            └── quantization/           # runner.py, analyze.py, plots.py, models.json
+```
+
+The remaining top-level folders (`slime/`, `examples/`, `docs/`, `scripts/`, ...) come from upstream ThetaEvolve and are not used by our experiments.
+
+---
+
+## 6. How to Reproduce
+
+### 6.1 Environment
+
+On a machine with one NVIDIA L4 and a working `nvidia-smi`:
 
 ```bash
-# Reproducible setup (recommended): pin the exact image digest.
-# This digest corresponds to slimerl/slime:latest at the time of writing.
-SLIME_IMAGE="slimerl/slime@sha256:704eb14e1b02ef229e4ab440981aa81b543716c335e2af32cb32ffdc030e3008"
-docker pull "${SLIME_IMAGE}"
-
-# Start the container
-docker run --rm --name slime-evolve \
-  --gpus all --ipc=host --shm-size=16g \
-  --ulimit memlock=-1 --ulimit stack=67108864 \
-  --ulimit nofile=1048576:1048576 \
-  -v "$PWD":/workspace -w /workspace \
-  -v /path/to/disk:/data \
-  -it "${SLIME_IMAGE}" /bin/bash
+git clone https://github.com/hpml-group-40/ThetaEvolve-hpml.git
+cd ThetaEvolve-hpml
+python3 -m venv .venv-vllm && source .venv-vllm/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r openevolve_adapted/examples/anomaly_detection/single_gpu/requirements-vllm.txt
+python -m pip install -e ./openevolve_adapted
 ```
 
-If you explicitly want the newest image instead of reproducibility, you can use:
+**Requirements:** Python 3.10+, an NVIDIA driver that supports the CUDA build of the pinned vLLM 0.11.0 wheel, GPU with at least 24 GB memory. Do not install the root `requirements.txt`; it is for the upstream training stack.
+
+### 6.2 Data
+
+The three data files are committed, so there is nothing to download:
+
+```
+openevolve_adapted/examples/anomaly_detection/data/
+├── kpi_search.npz          # search split: cached forecasts and observations
+├── kpi_search_labels.npz   # search split labels (read by the evaluator only)
+└── kpi_heldout.npz         # held-out split, scored once per seed after its run
+```
+
+Point the scripts at the held-out file once per shell:
 
 ```bash
-docker pull slimerl/slime:latest
+export HPML_HELDOUT_DATA="$PWD/openevolve_adapted/examples/anomaly_detection/data/kpi_heldout.npz"
 ```
 
-`latest` is mutable and may change over time. For reproducible experiments, always use the pinned digest.
+The series come from the AIOps 2018 KPI dataset and the forecasts from IBM Granite TinyTimeMixer (Section 2). Expected SHA-256 hashes are in [`quantization/experiment.json`](openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/experiment.json).
 
-You can verify the exact digest pulled on your machine with:
+### 6.3 Baseline and Optimized Runs
+
+Each command starts the pinned vLLM server, runs seeds 42, 43 and 44 for 900 seconds each, scores each seed's best detector on the held-out set, and then records one short kernel-profile run.
 
 ```bash
-docker inspect --format='{{join .RepoDigests "\n"}}' slimerl/slime
+# Baseline: BF16, 1 worker
+HPML_TARGET_F1=0.50 bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh
+
+# Optimized: BF16, 34 workers
+HPML_TARGET_F1=0.50 HPML_WORKERS=34 HPML_MAX_NUM_SEQS=64 \
+  bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh
 ```
 
-After entering the docker, run the installation commands:
+Quantized checkpoints (FP8, GPTQ, AWQ) at 34 workers:
 
 ```bash
-cd /workspace
-pip install -e .
-cd openevolve_adapted
-pip install --ignore-installed blinker
-rm -rf openevolve.egg-info && pip install -e .
-cd ..
+python3 openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/runner.py minimum --dry-run   # CPU-only preview
+python3 openevolve_adapted/examples/anomaly_detection/single_gpu/quantization/runner.py minimum --execute
 ```
 
-## Tasks
-You could check our tasks in `openevolve_adapted/examples`. It is easy to extend to more tasks with continous objective values.
+The batch-size sweep that selected 34 workers is described in [`single_gpu/README.md`](openevolve_adapted/examples/anomaly_detection/single_gpu/README.md#batch-sweep-choosing-the-batch-size).
 
-## Run
-To run the experiments, you could change the parameters in `run.sh`, and then directly run `bash run.sh` (Notably, for 8B model, we need at least 8x80G GPUs like A100s).
+### 6.4 Evaluation
 
-
-Fist, remember to set the save_path to store ckpts:
-
-```
-export SAVE_PATH=/path/to/disk/save
-```
-
-Then for example, if you want to run prorl-v2-1.5B, circle packing, RL training, original score as reward, you could set:
+The suite scripts score the held-out set automatically. To score one detector by hand, from `openevolve_adapted/`:
 
 ```bash
-#### Model selection ####
-SMALL_MODEL_NAME="dpsk_prorl_v2_1.5b"
-
-#### Task configuration ####
-TASK="circle_packing_modular"
-
-#### CONFIG_POSTFIX options ####
-CONFIG_POSTFIX="it_XL"
-
-#### Training mode: True for training, False for inference-only ####
-IS_TRAINING=True
-
-#### Training parameters ####
-# Options: "original_reward", "rl_normalized_reward"
-REWARD_PROCESS_TYPE="original_reward"
-
-#### Lazy output penalty ####
-# 1 -> child = parent
-# 2 -> child = any program in database
-LAZY_OUTPUT_PENALTY=1
+python examples/anomaly_detection/score_heldout.py \
+  --program outputs/<suite>/seed_42/evolution/best/best_program.py \
+  --data "$HPML_HELDOUT_DATA"
 ```
 
-Finally set the wandb configurations:
-```bash
-WANDB_API_KEY=aaa
-WANDB_ENTITY=bbb
-WANDB_PROJECT=ccc
-```
-
-
-Then you can directly run
-```bash
-bash run.sh
-```
-
-### Recommended logging for future reference
-Use a fixed data root and keep per-run metadata + logs:
+Unit tests (no GPU, dataset or LLM needed), from the repository root:
 
 ```bash
-export SAVE_PATH=/data/thetaevolve
-mkdir -p "${SAVE_PATH}"/{runs,logs}
-
-RUN_TS=$(date +%Y%m%d_%H%M%S)
-RUN_LOG_DIR="${SAVE_PATH}/runs/${RUN_TS}"
-mkdir -p "${RUN_LOG_DIR}"
-
-# Save reproducibility info
-git rev-parse HEAD > "${RUN_LOG_DIR}/git_commit.txt"
-cp run.sh "${RUN_LOG_DIR}/run.sh.snapshot"
-cp scripts_evolve/Nemotron-Research-Reasoning-Qwen-1.5B/general.sh "${RUN_LOG_DIR}/general.sh.snapshot"
-
-# Launch and tee logs
-bash run.sh 2>&1 | tee "${RUN_LOG_DIR}/train.log"
+python -m unittest discover -s openevolve_adapted/examples/anomaly_detection/tests -v
 ```
 
-This preserves the exact run script/config used for each experiment.
+### 6.5 Profiling
 
-You could also adjust more parameters in `scripts_evolve/Nemotron-Research-Reasoning-Qwen-1.5B/general.sh`. Like ckpt saving frequency (default 10), number of evaluation threads (default 16), gpus (default 8), etc.
+Every suite writes `diagnostic_profile/kernel_summary.json` (GPU busy fraction and kernel mix) and `diagnostic_profile/gpu_kernel_trace/*.pt.trace.json.gz`. To add a kernel trace to a finished suite without re-running its seeds:
 
-
-## Results
-Some results we obtain are available in `Results`. You can run `python vis.py` to see the verification results in each sub-task directory.
-
-For example, we have our best-known solution for circle packing (with zero tolerance) in `Results/CirclePacking/figs/8B-w_RL@65-Formal.png` and AlphaEvolve's solution in `Results/CirclePacking/figs/AlphaEvolve.png`:
-
-<div align="center">
-<img src="Results/CirclePacking/figs/8B-w_RL@65-Formal.png" width="49%">
-<img src="Results/CirclePacking/figs/AlphaEvolve.png" width="47%">
-</div>
-
-We point out that our solution is better than AlphaEvolve’s, and that our configuration is asymmetric, whereas AlphaEvolve’s solution is symmetric.
-
-
-
-The program for finding it (with 1e-6 tolerance as OpenEvolve verification, detailed in paper) is shown in `Results/CirclePacking/programs/8B-w_RL@65.py`. For the formal one (without tolerance as AlphaEvolve), the program is shown in `Results/CirclePacking/programs/8B-w_RL@65-Formal.py`. The later one has a specific function for determing the size for shrinking radii, but in general, you could get close results by shrinking radii with values like 1e-9.
-
-We also provide results from other tasks for visualization.
-
-If you want to run these programs or the initial program, you could try to assign the parameters from config file.
-
-```
-TASK="circle_packing_modular"
-
-CONFIG_POSTFIX="it_XL"
-
-# # test command with verifier
-OPENEVOLVE_CONFIG_PATH=$PWD/examples/${TASK}/configs/config_${TASK}_${CONFIG_POSTFIX}.yaml \
-PYTHONPATH=$PWD \
-python $PWD/examples/${TASK}/evaluators/evaluator_modular.py \
-$PWD/examples/${TASK}/initial_programs/initial_program.py
+```bash
+HPML_PROFILE_ONLY=1 HPML_WORKERS=34 HPML_MAX_NUM_SEQS=64 \
+  bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh /absolute/path/to/suite
+# open the trace in https://ui.perfetto.dev
 ```
 
-Or you could just replace the parameters to directly rerun.
+Each timed run also writes `evolution/loop_trace.json` (loop spans, viewable in Perfetto), `trace_summary.json`, `traces/gpu_samples.csv` and `traces/vllm_metrics.csv`.
 
+### 6.6 Quickstart: Headline Result
 
-## Citation
-If you find our work useful, please consider citing:
+These commands reproduce the headline result in Section 4 (about 1 hour per suite on one NVIDIA L4, plus the model download):
+
+```bash
+export HPML_HELDOUT_DATA="$PWD/openevolve_adapted/examples/anomaly_detection/data/kpi_heldout.npz"
+HPML_TARGET_F1=0.50 bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh
+HPML_TARGET_F1=0.50 HPML_WORKERS=34 HPML_MAX_NUM_SEQS=64 bash openevolve_adapted/examples/anomaly_detection/single_gpu/run_baseline_suite.sh
+cat openevolve_adapted/outputs/baseline_suite_*/baseline_summary.csv
+```
+
+**Checkpoints:** not needed. Model weights are downloaded from the Hugging Face Hub at pinned revisions; no model is trained.
+
+---
+
+## 7. Experiment Tracking
+
+- **Dashboard:** [W&B report: ThetaEvolve HPML Group 40](https://forge.coreweave.com/wandb/sandro-sayad2004-columbia-university/thetaevolve-single-gpu/reports/ThetaEvolve-HPML-Group-40--VmlldzoxODQyMTMwMQ==)
+- **Platform:** Weights & Biases, project `thetaevolve-single-gpu`
+- **Run grouping:** runs are grouped by configuration rather than tagged. Each seed is one run with job type `timed_run`, and its W&B group is the configuration name. Each kernel-profile run has job type `kernel_profile`.
+- **Report or saved view:** the dashboard link above is the report that compares the configurations.
+
+Runs are uploaded after they finish with [`upload_wandb.py`](openevolve_adapted/examples/anomaly_detection/single_gpu/upload_wandb.py), so uploading cannot affect timing. The same numbers are in `Results/anomaly_detection/`.
+
+---
+
+## 8. Correctness, Trade-offs and Observations
+
+**Correctness or quality check:** batching changes how requests are scheduled and leaves the model unchanged; quantization rounds the weights and can change what the model writes. For every configuration we compared the best detector's pooled pointwise F1 on the search split and, once per seed after the run, on a held-out split the search never sees, using the same three seeds. We set the bar in advance that quantization counts as a success only if its search finds detectors at least as good as batched BF16 in the same 15 minutes. No quantized configuration met it. With three seeds, the F1 differences are smaller than the spread between seeds.
+
+**Observations:**
+
+- **Request batching:** 12.1x output tokens/s and 14.5x valid candidates/min, because 34 requests share each read of the weights. In the CUDA traces, GEMV fell from 89.9% of GPU kernel time to none and GEMM rose to 78.4%, with the GPU busy 95.1% of the time.
+- **FP8 quantization:** +14.9% output tokens/s over batched BF16 and weights reduced from 14.25 to 8.14 GiB, which raised KV-cache capacity from 83,376 to 193,168 tokens. Mean best search F1 was 0.605 vs 0.640, so the extra speed did not produce better detectors.
+- **Trade-offs:** batching raised request latency (p50 11.1 s to 30.2 s) and pushed peak KV-cache use to about 92%, which is what limited the batch size: a KV-cache eviction stopped the sweep at 42 workers. FP8 is lossy, and more of its replies were discarded for leaving the program unchanged (29.6% vs 14.1%).
+- **What did not work:** GPTQ INT8 was slower than BF16 (138.0 vs 177.8 tokens/s) and GPTQ INT4 produced fewer valid candidates per minute (34.2 vs 40.8), with 28.7% of its graded programs invalid against 18.9% for BF16. Memory footprint alone was an incomplete guide to performance.
+- **Remaining bottleneck:** at 34 workers the weight-only arithmetic intensity (34 FLOPs/byte, 68 with FP8) is still well below the L4 ridge point of about 403, and FlashAttention grew from about 1.5% to 14.5% of GPU kernel time.
+
+![Fixed-concurrency comparison at 34 workers](Results/anomaly_detection/quantization/figures/quantization_fixed.png)
+
+![Baseline: best search F1 over time](Results/anomaly_detection/baseline_bf16_w1/analysis/best_f1_vs_elapsed.png)
+
+---
+
+## 9. AI Use Disclosure
+
+**Did your team use any AI tool in this project?**
+
+- [ ] No, we did not use any AI tool.
+- [x] Yes, as described below.
+
+| Tool | What we used it for | Files or sections affected | How we checked the result |
+| --- | --- | --- | --- |
+| Claude Code | Setting up the GPU virtual machine and environment | `single_gpu/requirements-vllm.txt`, `single_gpu/README.md` | Ran the full baseline suite end to end on the VM |
+| Claude Code | Writing the code for our evolutionary search setup | `openevolve_adapted/examples/anomaly_detection/`, changes under `openevolve_adapted/openevolve/` | Unit tests in `tests/`, code review, and repeated seeded runs |
+| Claude Code | Building the Weights & Biases dashboard | `single_gpu/upload_wandb.py`, `single_gpu/wandb_report.py` | Compared dashboard values with the run summary files |
+| Claude Code | Drafting this README | `README.md` | Checked every number against the report and the files in `Results/` |
+
+We did not use AI tools to design the experiments, interpret the results or write the report. By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
+
+---
+
+## 10. License and Citation
+
+Released under the Apache License 2.0. See [`LICENSE`](LICENSE). This repository builds on [ThetaEvolve](README_thetaevolve.md) and [OpenEvolve](https://github.com/algorithmicsuperintelligence/openevolve).
 
 ```bibtex
-@article{wang2025thetaevolve,
-  title={ThetaEvolve: Test-time Learning on Open Problems},
-  author={Wang, Yiping and Su, Shao-Rong and Zeng, Zhiyuan and Xu, Eva and Ren, Liliang and Yang, Xinyu and Huang, Zeyi and He, Xuehai and Ma, Luyao and Peng, Baolin and Cheng, Hao and He, Pengcheng and Chen, Weizhu and Wang, Shuohang and Du, Simon Shaolei and Shen, Yelong},
-  journal={arXiv preprint 2511.23473},
-  year={2025}
+@misc{team40_2026hpml,
+  title  = {Profiling and Optimizing LLM-Driven Evolutionary Search for Time-Series Anomaly Detection},
+  author = {Deng, Sonya and Qin, Haven and Sayad, Alessandro and Shea, Patrick},
+  year   = {2026},
+  note   = {HPML Fall 2026 Final Project, Columbia University},
+  url    = {https://github.com/hpml-group-40/ThetaEvolve-hpml}
 }
-
 ```
+
+**Contact:** open a GitHub Issue.

@@ -1,0 +1,9 @@
+configuration,model,revision,quantization,dtype,kv_dtype,workers,scheduler_cap,budget_s,gpu_name,driver,vllm,torch,transformers,context,max_batched_tokens,attention,chunked_prefill,seeds
+awq-w34-cap64,Qwen/Qwen2.5-Coder-7B-Instruct-AWQ,8e8ed243bbe6f9a5aff549a0924562fc719b2b8a,awq_marlin,float16,float16,34,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+bf16-w1,Qwen/Qwen2.5-Coder-7B-Instruct,c03e6d358207e414f1eca0bb1891e29f1db0e242,none,bfloat16,bfloat16,1,1.0,900,NVIDIA L4,580.178.04,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+bf16-w34,Qwen/Qwen2.5-Coder-7B-Instruct,c03e6d358207e414f1eca0bb1891e29f1db0e242,none,bfloat16,bfloat16,34,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+fp8-w1-cap1,RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic,2888e00e12c144709c77ad9987285ff79ebd2086,compressed-tensors,bfloat16,bfloat16,1,1.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+fp8-w34-cap64,RedHatAI/Qwen2.5-Coder-7B-Instruct-FP8-dynamic,2888e00e12c144709c77ad9987285ff79ebd2086,compressed-tensors,bfloat16,bfloat16,34,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+fresh-replay-gptq-int4-w24-cap64,Qwen/Qwen2.5-Coder-7B-Instruct-GPTQ-Int4,3d0e91af138113d0b17d8011adf140d22423d13e,gptq_marlin,float16,float16,24,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+gptq-int4-w34-cap64,Qwen/Qwen2.5-Coder-7B-Instruct-GPTQ-Int4,3d0e91af138113d0b17d8011adf140d22423d13e,gptq_marlin,float16,float16,34,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
+gptq-int8-w34-cap64,Qwen/Qwen2.5-Coder-7B-Instruct-GPTQ-Int8,bcd6406cc59774942c7af2be22da9aa458717947,gptq_marlin,float16,float16,34,64.0,900,NVIDIA L4,580.196.07,0.11.0,2.8.0,4.57.1,8192.0,8192.0,FLASH_ATTN,True,"42,43,44"
